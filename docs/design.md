@@ -88,7 +88,7 @@ at a glance, whether the other person is focusing or resting.
 | Time | Phases 1–5 finished by 2026-12-05. |
 | Team | One developer, learning TypeScript, React, and the cloud tools along the way. |
 | Repository | Public on GitHub. No secrets may ever be committed. |
-| Hosting | Vercel Hobby for the frontend, which is for personal, non-commercial use only. Google Cloud Run for the backend. Neon for PostgreSQL. |
+| Hosting | Vercel Hobby for the frontend, which is for personal, non-commercial use only. AWS Lambda for the backend, in the London region (`eu-west-2`). Neon for PostgreSQL, also in London. |
 | Language | One language end to end: TypeScript on Node.js. |
 | Content | All UI text, code, and documentation are in English. |
 
@@ -166,14 +166,14 @@ at a glance, whether the other person is focusing or resting.
 | Area | Requirement |
 |---|---|
 | Cost | Cloud cost targets $0 per month, a few dollars at most. Billing alerts are set on every platform. |
-| Cost | The backend scales to zero when idle, with a capped maximum instance count. |
+| Cost | The backend runs only while it handles a request (AWS Lambda), so there is no server to pay for while idle. |
 | Cost | WebSocket connections exist only during duo sessions. |
 | Timer accuracy | The countdown stays within 1 second of real time, even in a background tab. It is computed from an end timestamp, not by counting ticks. |
 | Sync accuracy | In duo mode, both members' countdowns differ by less than 1 second. |
 | Performance | The frontend bundle stays under 150 KB gzipped. The solo timer never waits for the backend. |
 | Availability | Backend cold starts are expected. The UI shows a loading state instead of failing. |
 | Offline | The solo timer works without a network connection once installed. |
-| Security | No secrets in the repository. Configuration comes from environment variables and Secret Manager. An `.env.example` documents them. |
+| Security | No secrets in the repository. Configuration comes from environment variables and AWS Systems Manager Parameter Store. An `.env.example` documents them. |
 | Security | Passwords are hashed with Argon2id. Auth tokens are not readable by JavaScript. |
 | Security | Every query is scoped to the current user. Room state is visible to room members only. |
 | Security | Public endpoints are rate limited, with stricter limits on login, sign-up, and guest creation. |
@@ -185,7 +185,7 @@ at a glance, whether the other person is focusing or resting.
 ## 5. Capacity estimation
 
 The app is small on purpose. These rough numbers explain why the
-architecture does not need caches, queues, or more than one backend instance.
+architecture does not need caches, queues, or a server that runs all the time.
 
 ### Users
 
@@ -208,11 +208,12 @@ architecture does not need caches, queues, or more than one backend instance.
 |---|---|
 | Owners' duo time | About 2 hours a day |
 | WebSocket connections | 2 per room, each sending a message every few seconds at most |
-| Instance time kept busy by duo mode | 2 h × 30 days ≈ **216,000 seconds a month** |
+| Connection minutes | 2 connections × 120 minutes × 30 days ≈ **7,200 a month** |
+| WebSocket messages | Keep-alive pings every 5 minutes, plus timer actions and their broadcasts ≈ **3,000 a month** |
 
-While a WebSocket is open, Cloud Run counts it as an active request, so the
-instance is billed for the whole duo session. This is the biggest cost driver
-(see [Cost](#17-cost)).
+API Gateway holds the open connections, not our code. We pay per connection
+minute and per message, and Lambda only runs when a message arrives. An open
+socket does not keep a server busy (see [Cost](#17-cost)).
 
 ### Database
 
@@ -230,9 +231,8 @@ instance is billed for the whole duo session. This is the biggest cost driver
 | First load | About 100 KB gzipped, then cached by the service worker |
 | Monthly transfer | 1,000 visits × 100 KB ≈ 100 MB |
 
-**Conclusion:** every number is far below the free tiers. One backend instance
-is enough, which also keeps duo mode simple (see
-[decision on max instances](#19-open-decisions-and-risks)).
+**Conclusion:** every number is far below the free tiers. A few requests per
+second fit easily in Lambda, and nothing needs to run between requests.
 
 ---
 
@@ -264,14 +264,18 @@ is enough, which also keeps duo mode simple (see
 | 3 | Supertest | HTTP tests for the Express API |
 | 3 | React Router **(proposed)** | Pages: timer, login, stats, room |
 | 4 | Docker | Package the backend as a container image |
-| 4 | Google Cloud Run | Run the backend container, scales to zero |
-| 4 | Artifact Registry | Store backend container images |
-| 4 | Secret Manager | Store the database URL and signing keys |
-| 4 | GitHub Actions | CI (lint, test, build) and CD (deploy) |
+| 4 | AWS Lambda + Lambda Web Adapter | Run the Express container per request, with no server to manage |
+| 4 | Lambda function URL | The backend's HTTPS endpoint, with no API gateway in front |
+| 4 | Amazon ECR | Store backend container images |
+| 4 | AWS Systems Manager Parameter Store | Store the database URL and signing keys |
+| 4 | Amazon CloudWatch | Logs and metrics |
+| 4 | AWS Budgets | Billing alerts |
+| 4 | GitHub Actions | CI (lint, test, build) and CD (deploy), signed in to AWS with OIDC |
 | 4 | Helmet | Secure HTTP headers |
 | 4 | express-rate-limit | Rate limiting |
 | 4 | pino **(proposed)** | Structured JSON logs |
-| 5 | `ws` | WebSocket server |
+| 5 | API Gateway WebSocket API | Hold duo mode connections and call Lambda for each message |
+| 5 | `ws` | A local WebSocket server for development only |
 | 6 | Playwright | End-to-end tests, including two-tab duo mode |
 | 6 | Terraform | Infrastructure as code |
 | 6 | Sentry | Error tracking for frontend and backend |
@@ -290,13 +294,13 @@ flowchart TB
 
     GitHub["GitHub<br/>code, CI/CD, scheduled jobs"]
     Vercel["Vercel<br/>frontend hosting"]
-    GCP["Google Cloud<br/>backend hosting, secrets"]
+    AWS["AWS<br/>backend hosting, WebSocket, secrets"]
     Neon["Neon<br/>PostgreSQL"]
 
     Owners -->|"use"| System
     Visitors -->|"try"| System
     System -->|"served by"| Vercel
-    System -->|"runs on"| GCP
+    System -->|"runs on"| AWS
     System -->|"stores data in"| Neon
     GitHub -->|"builds and deploys"| System
 ```
@@ -316,10 +320,12 @@ flowchart LR
         Rewrite["/api/* rewrite"]
     end
 
-    subgraph GCP["Google Cloud"]
-        API["Express API on Cloud Run"]
-        Secrets["Secret Manager"]
-        Registry["Artifact Registry"]
+    subgraph AWS["AWS (eu-west-2, London)"]
+        API["Express API on Lambda<br/>function URL"]
+        WSG["API Gateway<br/>WebSocket API"]
+        WSL["Room Lambda<br/>connect, message, disconnect"]
+        Params["Parameter Store"]
+        Registry["Amazon ECR"]
     end
 
     DB[("Neon PostgreSQL")]
@@ -332,15 +338,20 @@ flowchart LR
     UI --> Static
     UI -->|"REST, same origin"| Rewrite
     Rewrite -->|"proxy"| API
-    UI <-->|"WebSocket, duo mode only"| API
+    UI <-->|"WebSocket, duo mode only"| WSG
+    WSG -->|"invoke"| WSL
+    WSL -->|"send to connections"| WSG
     SW -.->|"cache"| Static
     UI -.-> LS
     API --> DB
-    Secrets -.-> API
+    WSL --> DB
+    Params -.-> API
+    Params -.-> WSL
     Repo -->|"push"| Actions
     Repo -->|"auto deploy"| Vercel
     Actions -->|"image"| Registry
     Registry -->|"deploy"| API
+    Registry -->|"deploy"| WSL
     Actions -->|"scheduled guest cleanup"| API
 ```
 
@@ -349,14 +360,44 @@ How it fits together:
 - **Phases 1–2** use only the left side: the React app, the service worker,
   and localStorage, hosted on Vercel.
 - **REST calls** go to `/api/*` on the same domain as the frontend. Vercel
-  forwards them to Cloud Run. Because the browser sees one origin, the auth
-  cookie is a first-party cookie and CORS is not needed.
-- **WebSocket** connects straight to Cloud Run. Vercel's docs do not say that
-  external rewrites proxy WebSocket upgrades, so we do not rely on it. Because
-  the socket goes to a different domain, the auth cookie is not sent. Instead,
-  the client first gets a short-lived ticket over REST, then opens the socket
-  with it.
+  forwards them to the Lambda function URL. Because the browser sees one
+  origin, the auth cookie is a first-party cookie and CORS is not needed.
+- **The Express app runs on Lambda unchanged.** Lambda Web Adapter, added to
+  the Docker image, turns each Lambda invocation into a normal HTTP request to
+  Express. The same image runs locally with `docker run`.
+- **WebSocket** connects straight to API Gateway. Vercel's docs do not say
+  that external rewrites proxy WebSocket upgrades, so we do not rely on it.
+  Because the socket goes to a different domain, the auth cookie is not sent.
+  Instead, the client first gets a short-lived ticket over REST, then opens the
+  socket with it.
+- **API Gateway holds the sockets, Lambda holds no state.** For each connect,
+  message, and disconnect, API Gateway invokes a small room Lambda. It saves
+  the connection id in the database, applies the timer action, and sends the
+  new state to every connection in the room through API Gateway.
 - **Guest cleanup** runs on a schedule and deletes expired guests.
+
+### Why AWS for the backend
+
+We compared the services that can run an Express backend for $0, or close to
+it, for as long as the portfolio is online (checked 2026-11-27, see
+[References](#21-references)).
+
+| | AWS Lambda | Google Cloud Run | Azure Container Apps |
+|---|---|---|---|
+| Runs our Express container | Yes, with Lambda Web Adapter | Yes | Yes |
+| Costs nothing while idle | Yes | Yes | Yes |
+| Free every month, with no end date | 1 million requests and 400,000 GB-seconds | 2 million requests, 180,000 vCPU-seconds, 360,000 GiB-seconds | Same as Cloud Run |
+| WebSocket | API Gateway WebSocket API: about $0.01 a month for our use, after 12 free months | Built in, but an open socket keeps the instance busy and billed | Built in, same as Cloud Run |
+| In the UK job postings we looked at | Most common | Less common | Common, especially in large companies and the public sector |
+
+Cloud Run is the simplest of the three. We chose AWS because it is the cloud
+we saw most often in UK job postings, and because serverless, event-driven WebSocket
+handling is worth learning. The cost is a few cents a month, and a duo mode
+that has to keep its state in the database.
+
+AWS's closest match to Cloud Run, App Runner, stopped accepting new customers
+on 2026-04-30. Its replacement, ECS Express Mode, adds a load balancer that is
+billed every hour, so it does not fit a $0 budget.
 
 ## 9. Component design
 
@@ -383,7 +424,7 @@ pomodoro-app/
 ├── docs/design.md
 ├── .github/workflows/
 │   ├── ci.yml                Lint, type check, test, build on every push
-│   ├── deploy-api.yml        Build the image and deploy to Cloud Run
+│   ├── deploy-api.yml        Build the image, push it to ECR, update Lambda
 │   └── cleanup-guests.yml    Scheduled guest cleanup
 ├── packages/shared/src/
 │   ├── timer.ts (+ test)     Pure timer logic, used by web and api
@@ -394,7 +435,7 @@ pomodoro-app/
 ├── apps/web/
 │   ├── index.html
 │   ├── vite.config.ts        Vite, Tailwind, PWA
-│   ├── vercel.json           /api/* rewrite to Cloud Run
+│   ├── vercel.json           /api/* rewrite to the Lambda function URL
 │   ├── public/               Icons, favicon, sounds
 │   └── src/
 │       ├── main.tsx, App.tsx, index.css
@@ -406,10 +447,10 @@ pomodoro-app/
 │       ├── api/              client.ts and one file per resource
 │       └── storage/          localSessions.ts (phase 1 history)
 └── apps/api/
-    ├── Dockerfile
+    ├── Dockerfile            Node image plus Lambda Web Adapter
     ├── .env.example
     └── src/
-        ├── server.ts         Start HTTP server, attach WebSocket server
+        ├── server.ts         Start the HTTP server (locally, and inside Lambda via the adapter)
         ├── app.ts            Build the Express app: middleware and routes
         ├── config/env.ts     Read and validate environment variables
         ├── db/               client.ts, schema.ts, migrations/
@@ -417,7 +458,10 @@ pomodoro-app/
         ├── lib/              password.ts, tokens.ts
         ├── modules/          auth, sessions, stats, rooms, guests
         │                     (each: routes, controller, service, test)
-        └── realtime/         wsServer.ts, roomHub.ts (+ test), messages.ts
+        └── realtime/         roomHub.ts (+ test): room logic with no transport
+                              lambdaHandler.ts: API Gateway connect, message, disconnect
+                              localServer.ts: the same logic over `ws`, for development
+                              messages.ts
 ```
 
 ### 9.2 Frontend component tree (phase 1)
@@ -487,6 +531,7 @@ erDiagram
     USER ||--o{ ROOM : creates
     USER ||--o{ ROOM_MEMBER : joins
     ROOM ||--|{ ROOM_MEMBER : has
+    ROOM ||--o{ ROOM_CONNECTION : "is open in"
     ROOM |o--o{ FOCUS_SESSION : "hosts"
     USER ||--o{ FRIENDSHIP : requests
     USER ||--o{ FRIENDSHIP : receives
@@ -535,6 +580,13 @@ erDiagram
         timestamp left_at
     }
 
+    ROOM_CONNECTION {
+        string connection_id PK "from API Gateway"
+        uuid room_id FK
+        uuid user_id FK
+        timestamp connected_at
+    }
+
     FRIENDSHIP {
         uuid id PK
         uuid requester_id FK
@@ -559,7 +611,11 @@ Notes:
   are deleted with them (`ON DELETE CASCADE`).
 - **The room timer columns mirror `TimerState`** from `timer.ts`. The server
   stores the end timestamp, so a member who reconnects gets the correct
-  remaining time, and the state survives an instance restart.
+  remaining time. Lambda keeps nothing in memory between messages.
+- **`ROOM_CONNECTION` replaces an in-memory list of sockets.** API Gateway
+  gives each open socket an id. To broadcast, the room Lambda reads the room's
+  connection ids and sends the state to each one. A connection that API
+  Gateway reports as gone is deleted.
 - **Phase 1 stores focus sessions in localStorage** with the same fields as
   `FOCUS_SESSION`, so moving them to the backend in phase 3 is simple.
 - **Indexes:** `focus_session (user_id, started_at)` for history and stats,
@@ -611,7 +667,7 @@ Notes:
 | POST | `/api/rooms/{code}/join` | Join a room | 5 |
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
 | POST | `/api/rooms/{code}/ws-ticket` | Short-lived ticket to open the WebSocket | 5 |
-| WS | `/ws/rooms/{code}?ticket=…` | Real-time timer sync | 5 |
+| WS | `wss://{api-gateway-domain}/?ticket=…` | Real-time timer sync. The ticket names the room. | 5 |
 | POST | `/api/internal/cleanup-guests` | Delete expired guests (scheduler only) | 4 |
 | GET | `/api/health` | Health check | 3 |
 
@@ -652,13 +708,16 @@ Response `201 Created`:
 |---|---|---|
 | Client → server | `start`, `pause`, `reset`, `skip` | none |
 | Client → server | `presence` | `focusing`, `break`, or `away` |
-| Client → server | `ping` | none, keeps the connection alive |
+| Client → server | `ping` | none. Sent every 5 minutes, because API Gateway closes a socket after 10 idle minutes. |
 | Server → client | `state` | Room timer state, member list, and `serverNow` |
 | Server → client | `error` | `code` and `message` |
 
-The server is the source of truth. Clients send intents, the server applies
-them with the same pure timer functions from `packages/shared`, saves the
-result, and broadcasts the new state to every member.
+The server is the source of truth. Clients send intents, the room Lambda
+applies them with the same pure timer functions from `packages/shared`, saves
+the result, and broadcasts the new state to every member.
+
+API Gateway closes every socket after 2 hours, even an active one. The client
+reconnects with a new ticket, and reads the room state back.
 
 ## 12. Key flows
 
@@ -761,7 +820,9 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     actor A as Host
-    participant API as Express API
+    participant API as Express API (Lambda)
+    participant GW as API Gateway WebSocket
+    participant RL as Room Lambda
     participant DB as PostgreSQL
     actor B as Partner
 
@@ -771,16 +832,24 @@ sequenceDiagram
     A-->>B: Shares the link
     B->>API: POST /api/rooms/{code}/join
     API->>DB: Insert membership
-    A->>API: Get ticket, open WebSocket
-    B->>API: Get ticket, open WebSocket
-    A->>API: { type: "start" }
-    API->>DB: Save timer state with endsAt
-    API-->>A: { type: "state", serverNow, ... }
-    API-->>B: { type: "state", serverNow, ... }
+    A->>API: POST /api/rooms/{code}/ws-ticket
+    A->>GW: Open socket with the ticket
+    GW->>RL: $connect
+    RL->>DB: Use up the ticket, save the connection id
+    Note over B,GW: The partner connects the same way
+    A->>GW: { type: "start" }
+    GW->>RL: Message
+    RL->>DB: Save timer state with endsAt
+    RL->>DB: Read the room's connection ids
+    RL->>GW: Send state to each connection
+    GW-->>A: { type: "state", serverNow, ... }
+    GW-->>B: { type: "state", serverNow, ... }
     Note over A,B: Each client corrects for clock offset using serverNow
-    B->>API: Leaves the room
-    API-->>A: Partner is away
-    Note over API: Socket closes, instance can scale to zero
+    B->>GW: Closes the socket
+    GW->>RL: $disconnect
+    RL->>DB: Delete the connection, mark the partner away
+    RL->>GW: Send state to the host
+    Note over RL: Nothing keeps running between messages
 ```
 
 **Clock offset.** Two devices' clocks can differ by seconds. Each `state`
@@ -828,15 +897,20 @@ same countdown, whatever their device clocks say.
 | `POST /api/auth/guest` | 5 per hour |
 | Everything else | 100 per minute |
 
-`express-rate-limit` keeps counters in memory, which works because there is one
-backend instance. The real client IP must be read from the forwarding headers
-set by Vercel and Cloud Run; how those headers arrive is verified in phase 4.
+Lambda may run several copies of the API at once, and each copy starts with
+empty memory, so counters kept in memory would not add up. The counters are
+kept in PostgreSQL instead **(proposed)**. The real client IP must be read from
+the forwarding headers set by Vercel; how they reach the function URL is
+verified in phase 4.
 
 ### WebSocket
 
 - The socket connects only with a **ticket**: random, single use, valid for
-  60 seconds, and tied to one user and one room.
-- The server checks the `Origin` header against the frontend's domain.
+  60 seconds, and tied to one user and one room. The room Lambda checks it on
+  `$connect` and rejects the connection otherwise.
+- The `$connect` handler checks the `Origin` header against the frontend's domain.
+- Every message is checked against `ROOM_CONNECTION`, so a connection can only
+  act on its own room.
 - Each connection is limited in message size and rate.
 
 ### Browser security
@@ -850,10 +924,13 @@ set by Vercel and Cloud Run; how those headers arrive is verified in phase 4.
 
 - Local development uses an `.env` file that is git-ignored. `.env.example`
   lists every variable without real values.
-- In production, secrets live in Secret Manager and are injected into Cloud
-  Run as environment variables.
-- GitHub Actions deploys with Workload Identity Federation **(proposed)**, so
-  no long-lived Google Cloud key is stored in GitHub.
+- In production, secrets live in Parameter Store as encrypted `SecureString`
+  parameters. The Lambda functions read them at start-up.
+- Each Lambda function has its own IAM role with only the permissions it needs.
+  For example, only the room Lambda may send messages to WebSocket connections.
+- GitHub Actions signs in to AWS with OpenID Connect (OIDC) **(proposed)**. It
+  gets a short-lived role session on each run, so no long-lived AWS access key
+  is stored in GitHub.
 - The internal cleanup endpoint requires a secret token stored in GitHub
   Actions secrets.
 
@@ -866,14 +943,14 @@ set by Vercel and Cloud Run; how those headers arrive is verified in phase 4.
 
 | What can fail | What the user sees | How we handle it |
 |---|---|---|
-| Cloud Run cold start | First API call takes a few seconds | `LoadingScreen` while waiting. The solo timer never waits for the API. |
+| Lambda cold start | First API call takes a second or more | `LoadingScreen` while waiting. The solo timer never waits for the API. |
 | Neon database suspended after 5 minutes idle | First query is slower | Connection timeout and one retry |
 | User goes offline | Solo timer keeps working | PWA cache. Unsaved sessions are kept in localStorage and sent when back online **(proposed)**. |
-| WebSocket drops, including Cloud Run's maximum request timeout of 60 minutes | Brief "Reconnecting…" | Automatic reconnect with backoff. Room state is read back from the database. |
-| Backend instance restarts | Brief reconnect | Room state lives in the database, so nothing is lost |
+| WebSocket drops, including API Gateway's 2 hour connection limit and 10 minute idle timeout | Brief "Reconnecting…" | Pings every 5 minutes. Automatic reconnect with backoff and a new ticket. Room state is read back from the database. |
+| A stale connection id stays in the database | Nothing | Sending to it fails with "gone", and the room Lambda deletes it |
 | Device clocks differ | Nothing | Clock offset correction with `serverNow` |
 | A free tier is used up | Vercel pauses the project; Neon suspends compute until next month | Budget alerts and the usage numbers in [Cost](#17-cost) |
-| A bad deploy | Errors after a release | Roll back to the previous Cloud Run revision or Vercel deployment |
+| A bad deploy | Errors after a release | Point Lambda back at the previous image in ECR, or roll back the Vercel deployment |
 | Data is deleted by mistake | — | Neon's restore window on the free plan (about 6 hours of history) |
 
 The React app has an error boundary, so a bug in one component shows a
@@ -883,11 +960,11 @@ friendly message instead of a blank page.
 
 | What | How |
 |---|---|
-| API logs | Structured JSON logs (pino) to stdout, collected by Cloud Logging. Each request has a request id. Passwords, cookies, and tokens are never logged. |
+| API logs | Structured JSON logs (pino) to stdout, collected by CloudWatch Logs, kept for 14 days **(proposed)**. Each request has a request id. Passwords, cookies, and tokens are never logged. |
 | Health | `GET /api/health` returns 200 and checks the database connection. |
-| Metrics | Cloud Run's built-in metrics: request count, latency, errors, instance count. |
+| Metrics | Built-in CloudWatch metrics for Lambda (invocations, duration, errors, throttles) and API Gateway (connections, messages). |
 | Frontend errors | Error boundary in React. Sentry in phase 6. |
-| Costs | Billing reports and budget alerts on Google Cloud. Usage pages on Vercel and Neon. |
+| Costs | AWS Budgets alerts and AWS Cost Explorer. Usage pages on Vercel and Neon. |
 
 ## 16. Environments and CI/CD
 
@@ -897,7 +974,7 @@ friendly message instead of a blank page.
 |---|---|---|---|
 | Local | `npm run dev` | `npm run dev` in `apps/api` | Neon development branch, or local PostgreSQL |
 | Preview | Vercel preview deployment for each pull request | — | — |
-| Production | Vercel, from `main` | Cloud Run, from `main` | Neon main branch |
+| Production | Vercel, from `main` | AWS Lambda, from `main` | Neon main branch |
 
 ### Pipeline
 
@@ -906,10 +983,11 @@ flowchart LR
     Push["Push or pull request"] --> CI["CI: install, lint,<br/>type check, test, build"]
     CI -->|"fails"| Stop(["Blocked"])
     CI -->|"passes on main"| Web["Vercel builds<br/>and deploys web"]
-    CI -->|"passes on main"| Image["Build Docker image"]
-    Image --> AR["Push to<br/>Artifact Registry"]
-    AR --> Migrate["Run database<br/>migrations"]
-    Migrate --> Deploy["Deploy new<br/>Cloud Run revision"]
+    CI -->|"passes on main"| Login["Sign in to AWS<br/>with OIDC"]
+    Login --> Image["Build Docker image"]
+    Image --> ECR["Push to<br/>Amazon ECR"]
+    ECR --> Migrate["Run database<br/>migrations"]
+    Migrate --> Deploy["Point the Lambda<br/>functions at the new image"]
     Deploy --> Health["Health check"]
 ```
 
@@ -925,28 +1003,31 @@ before deploying.
 | Service | Free tier (as of 2026-11) | Our estimate | Risk |
 |---|---|---|---|
 | Vercel Hobby | About 100 GB fast data transfer per month; personal, non-commercial use only; the project is paused, not billed, if it goes over | About 100 MB | Very low |
-| Cloud Run (request-based billing) | 2 million requests, 180,000 vCPU-seconds, 360,000 GiB-seconds per month, per billing account | 150,000 requests; about 216,000 instance-seconds from duo mode | **Medium**, see below |
+| AWS Lambda | 1 million requests and 400,000 GB-seconds per month, always free | About 155,000 requests; about 15,000 GB-seconds at 512 MB | Very low |
+| Lambda function URL | No charge of its own; only the Lambda use behind it | — | Very low |
+| API Gateway WebSocket API | 1 million messages and 750,000 connection minutes per month, for 12 months only. Then about $1 per million messages and $0.25 per million connection minutes | About 3,000 messages and 7,200 connection minutes | Very low: about **$0.01 a month** after the free year |
 | Neon Free | 100 CU-hours of compute and 1 GB storage per project; scales to zero after 5 minutes | About 25 CU-hours; under 10 MB | Low |
-| Artifact Registry | 0.5 GB storage per month | One or two images of about 100–200 MB | Low, if old images are deleted |
-| Secret Manager | 6 active secret versions, 10,000 access operations per month | 3–4 secrets | Low |
+| Amazon ECR | 500 MB of private storage per month for new customers' first year, then $0.10 per GB-month | One or two images of about 100–200 MB | Very low: about **$0.02 a month** after the first year |
+| Parameter Store | Standard parameters: no charge, at the default throughput | 3–4 parameters | Very low |
+| CloudWatch | 5 GB of logs per month, always free | Well under 1 GB | Very low |
+| AWS Budgets | Budgets and alerts are free | 1 budget | None |
 | GitHub Actions | Free for public repositories on standard runners | — | Very low |
 
-**The duo mode risk.** An open WebSocket keeps the Cloud Run instance busy,
-so 2 hours a day is about 216,000 instance-seconds a month:
+**Expected total:** $0 in the first year, then a few cents a month for API
+Gateway and ECR. This is the price of using AWS instead of Cloud Run (see
+[Why AWS for the backend](#why-aws-for-the-backend)).
 
-- At **1 vCPU**, that is 216,000 vCPU-seconds, **over** the 180,000 free.
-- At **0.5 vCPU**, it is 108,000 vCPU-seconds, within the free tier.
-- At 512 MiB memory, it is 108,000 GiB-seconds, within the 360,000 free.
-
-So the API runs with a small CPU setting **(proposed: 0.5 vCPU or less, 512
-MiB)**, and the exact allowed values are checked in Cloud Run's docs in
-phase 4.
+**The AWS account plan.** AWS accounts created after 2025-07-15 start with
+credits and a choice of a Free plan or a Paid plan. The Free plan never charges,
+but it ends after 6 months or when the credits run out. What happens to the
+resources at that point, and when to upgrade, is checked before phase 4.
 
 **Guard rails:**
 
-- A Google Cloud budget of $1 with alerts at 50%, 90%, and 100%.
-- Cloud Run maximum instances capped (see open decisions).
-- An Artifact Registry cleanup policy that keeps only the latest few images.
+- An AWS budget of $1 with alerts at 50%, 90%, and 100%.
+- An ECR lifecycle policy that keeps only the latest two images.
+- CloudWatch log retention of 14 days, so old logs do not pile up.
+- A Lambda concurrency cap, if the account's quota allows one (checked in phase 4).
 
 ---
 
@@ -964,10 +1045,14 @@ phase 4.
 | Layered backend: routes, controllers, services | Services have no HTTP code, so they are easy to test and reused by REST and WebSocket. |
 | Scene is driven by `progress` (0 to 1) and `status` only | The animation has no state of its own, so it can never drift from the timer. |
 | Panda poses are discrete (stand, sit, lie, eat, sleep) with smooth transitions | Continuous shape morphing is much harder and often looks odd. The sky and sun change continuously. |
-| WebSocket only in duo mode | Keeps Cloud Run idle, and free, the rest of the time. |
+| Backend on AWS Lambda, not Cloud Run or Azure | The cloud we saw most often in UK job postings, and nothing runs while idle. Costs a few cents a month. See [Why AWS for the backend](#why-aws-for-the-backend). |
+| Express runs on Lambda through Lambda Web Adapter | The same Express app and Docker image run locally and on Lambda, with no Lambda-specific code in the API. |
+| Duo mode uses API Gateway WebSocket, with state in the database | Lambda cannot hold a socket open. API Gateway holds it, and the room Lambda stays stateless. |
+| Room logic has no transport | `roomHub.ts` takes a message and returns what to save and send. The same logic runs behind API Gateway and behind a local `ws` server for development, and is unit tested without either. |
+| WebSocket only in duo mode | Fewer connection minutes and messages, and nothing to pay for when nobody is in a room. |
 | REST goes through a Vercel rewrite | Same-origin requests keep the auth cookie first-party, which avoids third-party cookie blocking in Safari and removes the need for CORS. |
-| WebSocket uses short-lived tickets | The socket goes straight to Cloud Run, a different domain, so the cookie is not sent. A ticket proves who the user is without exposing the session. |
-| Room timer state lives in the database | A reconnecting member gets the right time, and nothing is lost when the instance restarts. |
+| WebSocket uses short-lived tickets | The socket goes straight to API Gateway, a different domain, so the cookie is not sent. A ticket proves who the user is without exposing the session. |
+| Room timer state lives in the database | Lambda keeps nothing between messages, and a reconnecting member gets the right time. |
 | Server sends `serverNow` with every state | Corrects for different device clocks, so both members see the same countdown. |
 | Guests are normal users with an expiry | One code path for both, and cleanup is a single delete. |
 
@@ -980,19 +1065,22 @@ phase 4.
 | ORM and migrations | Prisma or Drizzle | — | Phase 3 |
 | Auth token | Signed stateless token in an `HttpOnly` cookie, or a server-side session table | — | Phase 3 |
 | Page routing | React Router or a simpler hand-written router | React Router | Phase 3 |
-| Cloud Run max instances | 1, or 2 with cross-instance broadcast | **1**: enough for the estimated load, and both duo members always reach the same instance, so in-memory broadcast works | Phase 4 |
-| Cloud Run CPU and memory | Smallest settings that fit the free tier | 0.5 vCPU or less, 512 MiB | Phase 4 |
-| Guest cleanup trigger | GitHub Actions schedule or Google Cloud Scheduler | GitHub Actions (no extra Google Cloud setup) | Phase 4 |
+| Running Express on Lambda | Lambda Web Adapter with a container image, or Lambda Web Functions (new in 2026-10, no adapter) | **Web Adapter**: keeps Docker in the project, and Web Functions did not launch in London | Phase 4 |
+| AWS account plan | Free plan (ends after 6 months) or Paid plan with credits | Free plan at sign-up, upgrade before it ends | Before phase 4 |
+| Lambda memory | 256 MB to 1 GB | 512 MB, then tune using cold start times | Phase 4 |
+| Rate limit counters | PostgreSQL, or a cap on Lambda concurrency only | PostgreSQL | Phase 4 |
+| Guest cleanup trigger | GitHub Actions schedule or Amazon EventBridge Scheduler | GitHub Actions (no extra AWS setup) | Phase 4 |
+| Infrastructure setup | AWS console, AWS CLI scripts, or Terraform | Console and CLI in phase 4, Terraform in phase 6 | Phase 4 |
 | Offline session sync | Queue in localStorage and retry, or skip offline saves | Queue and retry | Phase 3 |
 
 ### Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Duo mode CPU time exceeds the Cloud Run free tier | Small monthly cost | Small CPU setting, budget alerts |
-| Max instances 1 becomes a bottleneck | Slow responses under a traffic spike | The estimated load is far below one instance's capacity. If needed, raise it and add cross-instance broadcast (for example PostgreSQL `LISTEN/NOTIFY`, after checking Neon's support). |
+| AWS is new to us, and has more moving parts than Cloud Run | Phases 4–5 take longer | Set up one piece at a time and test each; cut scope as below |
+| Every WebSocket message opens a database connection from a fresh Lambda | Slow messages, or too many connections | Use Neon's connection pooler, and reuse the connection while a Lambda stays warm |
 | Cold starts make the first visit feel slow | Visitors may leave | Loading screen; the solo timer works without the API |
-| Real client IP is hidden behind two proxies | Rate limiting applies to the proxy instead of the user | Verify forwarding headers in phase 4 before enabling rate limits |
+| Real client IP is hidden behind Vercel's proxy | Rate limiting applies to the proxy instead of the user | Verify forwarding headers in phase 4 before enabling rate limits |
 | Free tier terms change | Unexpected limits or costs | Re-check official pages before each deploy phase; budget alerts |
 | Schedule slips | Phases 4–5 late | Cut guest-trial polish or duo presence animations first |
 
@@ -1003,19 +1091,29 @@ phase 4.
 | 1 | Solo timer, panda scene, sound, task names, localStorage, deploy to Vercel | 2026-11-27 |
 | 2 | PWA: install, offline, notifications | 2026-11-28 |
 | 3 | Monorepo, Express API, PostgreSQL, accounts, stats | 2026-12-01 |
-| 4 | Docker, Cloud Run, CI/CD, guest trial, rate limiting | 2026-12-03 |
-| 5 | Duo mode with WebSocket | 2026-12-05 |
+| 4 | Docker, AWS Lambda, ECR, CI/CD, guest trial, rate limiting | 2026-12-03 |
+| 5 | Duo mode with API Gateway WebSocket | 2026-12-05 |
 | 6 | Friends, shared goals, Playwright, Terraform, Sentry | After 2026-12-05 |
 
 ## 21. References
 
-- [Cloud Run pricing](https://cloud.google.com/run/pricing)
-- [Cloud Run: using WebSockets](https://docs.cloud.google.com/run/docs/triggering/websockets)
-- [Cloud Run: session affinity](https://docs.cloud.google.com/run/docs/configuring/session-affinity)
+- [AWS Lambda pricing](https://aws.amazon.com/lambda/pricing/)
+- [Lambda: invoking a function over HTTP](https://docs.aws.amazon.com/lambda/latest/dg/apig-http-invoke-decision.html)
+- [AWS Lambda Web Adapter](https://github.com/aws/aws-lambda-web-adapter)
+- [AWS Lambda Web Functions](https://aws.amazon.com/about-aws/whats-new/2026/10/aws-lambda-web-functions/)
+- [API Gateway pricing](https://aws.amazon.com/api-gateway/pricing/)
+- [API Gateway WebSocket quotas](https://docs.aws.amazon.com/apigateway/latest/developerguide/apigateway-execution-service-websocket-limits-table.html)
+- [Amazon ECR pricing](https://aws.amazon.com/ecr/pricing/)
+- [Systems Manager pricing (Parameter Store)](https://aws.amazon.com/systems-manager/pricing/)
+- [CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/)
+- [AWS Budgets pricing](https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/)
+- [AWS Free Tier update (2025-07)](https://aws.amazon.com/about-aws/whats-new/2025/07/aws-free-tier-credits-month-free-plan/)
+- [App Runner availability change](https://docs.aws.amazon.com/apprunner/latest/dg/apprunner-availability-change.html)
+- [Cloud Run pricing](https://cloud.google.com/run/pricing) (compared)
+- [Azure Container Apps pricing](https://azure.microsoft.com/en-us/pricing/details/container-apps/) (compared)
+- [Neon regions](https://neon.com/docs/introduction/regions)
 - [Neon plans](https://neon.com/docs/introduction/plans)
 - [Neon Free plan limits](https://neon.com/faqs/free-plan-limits-and-quotas)
 - [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
 - [Vercel fair use guidelines](https://vercel.com/docs/limits/fair-use-guidelines)
 - [Vercel rewrites](https://vercel.com/docs/rewrites)
-- [Artifact Registry pricing](https://cloud.google.com/artifact-registry/pricing)
-- [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing)

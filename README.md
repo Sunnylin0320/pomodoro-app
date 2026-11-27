@@ -110,5 +110,5 @@ Tests sit next to the code they test (`*.test.ts`).
 - [x] **Phase 1:** solo timer, panda scene, sound, task names, history, deploy to Vercel
 - [ ] **Phase 2:** installable PWA: works offline, notifications
 - [ ] **Phase 3:** Express API, PostgreSQL (Neon), accounts, stats
-- [ ] **Phase 4:** Docker, Google Cloud Run, CI/CD
-- [ ] **Phase 5:** duo mode: two pandas, one shared timer over WebSocket
+- [ ] **Phase 4:** Docker, AWS Lambda, deploy from GitHub Actions
+- [ ] **Phase 5:** duo mode: two pandas, one shared timer over API Gateway WebSocket
