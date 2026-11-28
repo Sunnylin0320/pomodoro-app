@@ -54,6 +54,10 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         // Remove files cached by older versions of the app.
         cleanupOutdatedCaches: true,
+        // When a service worker activates, it takes control of pages that are
+        // already open. Without this, a page opened on the very first visit is
+        // never controlled, and the "Reload" button cannot switch it to a new version.
+        clientsClaim: true,
       },
     }),
   ],

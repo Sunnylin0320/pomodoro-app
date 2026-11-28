@@ -4,6 +4,7 @@ import { TimerControls } from './components/TimerControls'
 import { TodayHistory } from './components/TodayHistory'
 import { getTodaySessions } from './history/history'
 import { useSessions } from './history/useSessions'
+import { UpdatePrompt } from './pwa/UpdatePrompt'
 import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
 import { playChime, unlockAudio } from './sound/chime'
@@ -68,6 +69,8 @@ function App() {
       <TodayHistory sessions={getTodaySessions(sessions, timer.now)} />
 
       {import.meta.env.DEV && <ScenePreview value={preview} onChange={setPreview} />}
+
+      <UpdatePrompt timerStatus={timer.status} />
     </main>
   )
 }
