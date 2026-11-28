@@ -1013,17 +1013,22 @@ before deploying.
 | AWS Budgets | Budgets and alerts are free | 1 budget | None |
 | GitHub Actions | Free for public repositories on standard runners | — | Very low |
 
-**Expected total:** $0 in the first year, then a few cents a month for API
-Gateway and ECR. This is the price of using AWS instead of Cloud Run (see
-[Why AWS for the backend](#why-aws-for-the-backend)).
+**Expected total:** a few cents a month for API Gateway and ECR, possibly from
+the first month (see the account plan below). This is the price of using AWS
+instead of Cloud Run (see [Why AWS for the backend](#why-aws-for-the-backend)).
 
-**The AWS account plan.** AWS accounts created after 2025-07-15 start with
-credits and a choice of a Free plan or a Paid plan. The Free plan never charges,
-but it ends after 6 months or when the credits run out. What happens to the
-resources at that point, and when to upgrade, is checked before phase 4.
+**The AWS account plan.** AWS accounts created after 2025-07-15 choose a Free
+plan or a Paid plan. The Free plan never charges, but it is only for customers
+new to AWS, and it ends after 6 months or when its credits run out. Our account
+is on the **Paid plan with no credits**, because an AWS account already existed
+for the same person. Usage is billed from the start, and AWS has no hard spending
+cap on this plan: budgets only send alerts. The guard rails below, MFA on the
+root user, and no long-lived access keys keep the risk small. Which "12 months
+free" offers in the table above apply to this account is checked in phase 4.
 
 **Guard rails:**
 
+- A zero spend budget, which sends an alert on the first cent.
 - An AWS budget of $1 with alerts at 50%, 90%, and 100%.
 - An ECR lifecycle policy that keeps only the latest two images.
 - CloudWatch log retention of 14 days, so old logs do not pile up.
@@ -1046,6 +1051,7 @@ resources at that point, and when to upgrade, is checked before phase 4.
 | Scene is driven by `progress` (0 to 1) and `status` only | The animation has no state of its own, so it can never drift from the timer. |
 | Panda poses are discrete (stand, sit, lie, eat, sleep) with smooth transitions | Continuous shape morphing is much harder and often looks odd. The sky and sun change continuously. |
 | Backend on AWS Lambda, not Cloud Run or Azure | The cloud we saw most often in UK job postings, and nothing runs while idle. Costs a few cents a month. See [Why AWS for the backend](#why-aws-for-the-backend). |
+| AWS account on the Paid plan, without credits | The Free plan was not available (an account already existed). The Paid plan has no 6-month end date, which a portfolio needs anyway. Budgets, MFA, and OIDC keep the risk small. |
 | Express runs on Lambda through Lambda Web Adapter | The same Express app and Docker image run locally and on Lambda, with no Lambda-specific code in the API. |
 | Duo mode uses API Gateway WebSocket, with state in the database | Lambda cannot hold a socket open. API Gateway holds it, and the room Lambda stays stateless. |
 | Room logic has no transport | `roomHub.ts` takes a message and returns what to save and send. The same logic runs behind API Gateway and behind a local `ws` server for development, and is unit tested without either. |
@@ -1066,7 +1072,6 @@ resources at that point, and when to upgrade, is checked before phase 4.
 | Auth token | Signed stateless token in an `HttpOnly` cookie, or a server-side session table | — | Phase 3 |
 | Page routing | React Router or a simpler hand-written router | React Router | Phase 3 |
 | Running Express on Lambda | Lambda Web Adapter with a container image, or Lambda Web Functions (new in 2026-10, no adapter) | **Web Adapter**: keeps Docker in the project, and Web Functions did not launch in London | Phase 4 |
-| AWS account plan | Free plan (ends after 6 months) or Paid plan with credits | Free plan at sign-up, upgrade before it ends | Before phase 4 |
 | Lambda memory | 256 MB to 1 GB | 512 MB, then tune using cold start times | Phase 4 |
 | Rate limit counters | PostgreSQL, or a cap on Lambda concurrency only | PostgreSQL | Phase 4 |
 | Guest cleanup trigger | GitHub Actions schedule or Amazon EventBridge Scheduler | GitHub Actions (no extra AWS setup) | Phase 4 |
