@@ -1,4 +1,5 @@
-# Checks every push to main and every pull request: lint, test, and build.
+# Checks every push to main and every pull request: lint, test, and build,
+# and a build that installs the way Vercel does.
 name: CI
 
 on:
@@ -51,4 +52,36 @@ jobs:
 
       - name: Build
         # Type-checks with tsc, then builds with Vite.
+        run: npm run build
+
+  # Installs and builds the way Vercel does: from apps/web, which installs only
+  # what that workspace lists in its own package.json. This catches a tool the
+  # web app uses but only the repository root lists, which breaks the deploy
+  # (it happened once: "tsc: command not found").
+  web-as-vercel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: apps/web
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          # The version the Vercel project uses (Settings, Build and Deployment).
+          node-version: 26
+          cache: npm
+
+      - name: Install from apps/web only
+        # Not `npm ci`: that would install every workspace, which Vercel does not do.
+        run: npm install --no-audit --no-fund
+
+      - name: Build
         run: npm run build
