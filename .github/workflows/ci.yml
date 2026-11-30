@@ -31,7 +31,8 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          # Same as .nvmrc. The API runs TypeScript directly, which Node.js 24.12+ supports.
+          node-version-file: .nvmrc
           # Reuse downloaded packages between runs. The cache key comes from package-lock.json.
           cache: npm
 
@@ -75,8 +76,8 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          # The version the Vercel project uses (Settings, Build and Deployment).
-          node-version: 26
+          # Same as .nvmrc, and the version the Vercel project uses (Settings, Build and Deployment).
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install from apps/web only

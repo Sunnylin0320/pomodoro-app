@@ -1,0 +1,22 @@
+import { z } from 'zod'
+
+/**
+ * Every environment variable the API reads, in one place. The server checks
+ * them once at startup and stops with a clear message if one is missing or
+ * wrong, instead of failing later in the middle of a request.
+ */
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Environment variables are always strings, so coerce "3000" to 3000.
+  PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+})
+
+export type Env = z.infer<typeof EnvSchema>
+
+export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
+  const result = EnvSchema.safeParse(source)
+  if (!result.success) {
+    throw new Error(`Invalid environment variables:\n${z.prettifyError(result.error)}`)
+  }
+  return result.data
+}

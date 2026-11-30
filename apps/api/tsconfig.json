@@ -1,0 +1,21 @@
+{
+  // Type-checking only (npm run typecheck). Node.js runs the .ts files directly
+  // by stripping the types, so nothing is compiled.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    // Only syntax that Node.js can strip: no enums or namespaces with runtime code.
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}

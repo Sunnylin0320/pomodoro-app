@@ -100,14 +100,17 @@ The full design, including the plans for accounts and two-person rooms, is in
 
 ## Run it locally
 
-You need Node.js 20.19+ or 22.12+ (required by Vite 8).
+You need Node.js 26 (see `.nvmrc`; with nvm, run `nvm use`). The API runs its
+TypeScript directly with Node's built-in type stripping, so there is no build
+step for it.
 
 ```bash
 npm install         # installs every workspace
 npm run dev         # http://localhost:5173
+npm run dev:api     # http://localhost:3000/api/health
 npm test            # Vitest in watch mode, all workspaces
 npm run lint        # oxlint
-npm run typecheck   # type-check the shared package
+npm run typecheck   # type-check the API and the shared package
 npm run build       # type-check and build the web app to apps/web/dist/
 ```
 
@@ -130,6 +133,12 @@ apps/web/src/           The React app
 ├── finish/             What the "time is up" card says
 ├── pwa/                Update prompt: when to offer a new version
 └── components/         Task input, timer controls, today's history, "time is up" card
+
+apps/api/src/           The Express API
+├── app.ts              Middleware and routes, without starting a server
+├── server.ts           Starts the API on a port
+├── config/env.ts       Environment variables, checked with Zod at startup
+└── middleware/         404 and error handling, in one error shape
 
 packages/shared/src/    Code for both the web app and the API
 ├── timer.ts            Timer logic (pure functions)
