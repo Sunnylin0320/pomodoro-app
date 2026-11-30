@@ -6,7 +6,7 @@ in a field who loves cheeseburgers. During focus the sun sets, the panda slowly
 lies down, and a cheeseburger waits on the grass. During the break the moon
 comes out: the panda eats the burger, then falls asleep hugging the wrapper.
 
-> Status: living document, last updated 2026-11-27. Items marked
+> Status: living document, last updated 2026-11-30. Items marked
 > **(proposed)** are decided in the phase noted next to them.
 
 ## Contents
@@ -121,7 +121,7 @@ at a glance, whether the other person is focusing or resting.
 |---|---|
 | FR-12 | The app can be installed on desktop and mobile. |
 | FR-13 | The solo timer works offline. |
-| FR-14 | A notification appears when a timer ends, if the user allowed it. |
+| FR-14 | When a timer ends, a card says what finished and starts the next session in one click. This replaced system notifications, which were dropped (see [Key design decisions](#18-key-design-decisions)). |
 
 ### Accounts and stats (phase 3)
 
@@ -254,7 +254,7 @@ second fit easily in Lambda, and nothing needs to run between requests.
 | 1 | Git + GitHub | Version control and public repository |
 | 1 | Vercel (Hobby) | Host the frontend, auto-deploy on every push |
 | 2 | vite-plugin-pwa (Workbox) | Generate the web app manifest and service worker |
-| 2 | Notifications API | Desktop and phone notification when a timer ends |
+| 2 | `<dialog>` element | The "time is up" card: the browser handles focus, Escape, and the inert background |
 | 3 | npm workspaces | One repository with frontend, backend, and shared code |
 | 3 | Express | REST API framework |
 | 3 | Zod | Validate requests and responses, shared by frontend and backend |
@@ -436,12 +436,14 @@ pomodoro-app/
 │   ├── index.html
 │   ├── vite.config.ts        Vite, Tailwind, PWA
 │   ├── vercel.json           /api/* rewrite to the Lambda function URL
-│   ├── public/               Icons, favicon, sounds
+│   ├── public/               Favicon, and app icons generated from it
 │   └── src/
 │       ├── main.tsx, App.tsx, index.css
 │       ├── pages/            TimerPage, LoginPage, SignupPage, StatsPage, RoomPage
-│       ├── components/       TimerControls, TaskInput, SessionList, StatsChart,
-│       │                     Navbar, LoadingScreen, GuestBanner
+│       ├── components/       TimerControls, TaskInput, FinishCard, SessionList,
+│       │                     StatsChart, Navbar, LoadingScreen, GuestBanner
+│       ├── pwa/              UpdatePrompt, updateRules.ts (+ test)
+│       ├── finish/           finishMessage.ts (+ test): what the card says
 │       ├── scene/            PandaScene, Panda, sky.ts (+ test)
 │       ├── hooks/            useTimer, useAuth, useSessions, useRoom
 │       ├── api/              client.ts and one file per resource
@@ -1050,6 +1052,11 @@ free" offers in the table above apply to this account is checked in phase 4.
 | Layered backend: routes, controllers, services | Services have no HTTP code, so they are easy to test and reused by REST and WebSocket. |
 | Scene is driven by `progress` (0 to 1) and `status` only | The animation has no state of its own, so it can never drift from the timer. |
 | Panda poses are discrete (stand, sit, lie, eat, sleep) with smooth transitions | Continuous shape morphing is much harder and often looks odd. The sky and sun change continuously. |
+| A new version waits for the user (`registerType: 'prompt'`), and is only offered while the timer is idle | Reloading resets the timer, so an automatic update could end a running session. |
+| The page reloads on `controllerchange`, not through the plugin | vite-plugin-pwa only reloads for updates found in the first minute after the page opens. Workbox calls later ones "external", which includes the hourly update check. The browser event covers every case. |
+| No system notifications; a card in the app instead | The chime already says "time is up". Notifications add a permission prompt, must go through the service worker on Android, and do not fire when a phone pauses the app in the background. Doing that reliably needs Web Push from a server. The card needs no permission and starts the next session in one click. |
+| The card is a native `<dialog>` | `showModal()` gives the top layer, an inert background, Escape to close, and the right semantics for screen readers, with no library. |
+| A task name is optional, only shown during focus, and can be typed while the timer runs | Starting stays one click. The name is read when the session ends, not when it starts. |
 | Backend on AWS Lambda, not Cloud Run or Azure | The cloud we saw most often in UK job postings, and nothing runs while idle. Costs a few cents a month. See [Why AWS for the backend](#why-aws-for-the-backend). |
 | AWS account on the Paid plan, without credits | The Free plan was not available (an account already existed). The Paid plan has no 6-month end date, which a portfolio needs anyway. Budgets, MFA, and OIDC keep the risk small. |
 | Express runs on Lambda through Lambda Web Adapter | The same Express app and Docker image run locally and on Lambda, with no Lambda-specific code in the API. |
@@ -1094,7 +1101,7 @@ free" offers in the table above apply to this account is checked in phase 4.
 | Phase | Scope | Target |
 |---|---|---|
 | 1 | Solo timer, panda scene, sound, task names, localStorage, deploy to Vercel | 2026-11-27 |
-| 2 | PWA: install, offline, notifications | 2026-11-28 |
+| 2 | PWA: install, offline, update prompt, "time is up" card | 2026-11-28 (done 2026-11-30) |
 | 3 | Monorepo, Express API, PostgreSQL, accounts, stats | 2026-12-01 |
 | 4 | Docker, AWS Lambda, ECR, CI/CD, guest trial, rate limiting | 2026-12-03 |
 | 5 | Duo mode with API Gateway WebSocket | 2026-12-05 |

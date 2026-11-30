@@ -26,12 +26,17 @@ The whole timer is one scene, driven by how much time is left.
 ## Features
 
 - 25 minute focus and 5 minute break, with start, pause, reset, and skip
-- When time is up, the next mode waits for you, so a break never runs out unseen
+- When time is up, the next mode waits for you, so a break never runs out unseen.
+  A card shows what you just finished and starts the next session with one click
+  (or Enter)
 - A soft chime when a timer ends: down for "relax", up for "back to work"
 - The browser tab shows the time left, so you can check it from another tab
-- Name what you are working on; finished focus sessions are listed under "Today"
+- Name what you are working on, if you like, even after the timer has started;
+  finished focus sessions are listed under "Today". Breaks don't ask for a name
 - History is saved in the browser and survives a reload
 - Respects "reduce motion": the scene still changes, but nothing bounces or drifts
+- Installable on a phone or desktop, and works offline after the first visit
+- When a new version is out, it asks before reloading, and never during a session
 
 ## Tech stack
 
@@ -42,10 +47,12 @@ The whole timer is one scene, driven by how much time is left.
 | Tailwind CSS v4 | Styles next to the markup; custom animations are defined in one `@theme` block |
 | Vitest | Same config as Vite, so tests run in milliseconds |
 | oxlint | A fast linter. It caught a real bug (see below) |
+| vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
 
-No image or sound files: the scene is hand-written SVG, and the chime is
-synthesized with the Web Audio API.
+The scene and the chime use no image or sound files: the scene is hand-written
+SVG, and the chime is synthesized with the Web Audio API. The only images are
+the app icons, generated from the SVG favicon.
 
 ## Design decisions
 
@@ -74,6 +81,20 @@ rendering. Fixing it properly (reading the time from the timer hook) showed
 that a session that had just finished was missing from "Today": the list was
 filtered with an out-of-date time. Both are fixed.
 
+**Updates never interrupt a session.** The service worker downloads a new
+version in the background, but it only takes over when the user presses
+"Reload", and that prompt waits until the timer is idle. An automatic reload
+would reset a running timer. Testing this turned up a subtle bug: the plugin
+only reloads the page for updates it finds in the first minute, so the hourly
+update check never reloaded anything. The app now reloads on the browser's
+standard `controllerchange` event instead.
+
+**No system notifications, on purpose.** I built system notifications, then
+removed them. The chime already covers "time is up", a permission prompt adds
+friction, and phones pause web apps in the background, so a reliable
+notification would need Web Push from a server. A card inside the app does the
+job with no permission at all.
+
 The full design, including the plans for accounts and two-person rooms, is in
 [docs/design.md](docs/design.md).
 
@@ -100,7 +121,9 @@ src/
 ├── scene/      The SVG scene: sky, panda, cheeseburger, bamboo
 ├── history/    Focus sessions, localStorage, useSessions hook
 ├── sound/      The Web Audio chime
-└── components/ Task input, timer controls, today's history
+├── finish/     What the "time is up" card says
+├── pwa/        Update prompt: when to offer a new version
+└── components/ Task input, timer controls, today's history, "time is up" card
 ```
 
 Tests sit next to the code they test (`*.test.ts`).
@@ -108,7 +131,7 @@ Tests sit next to the code they test (`*.test.ts`).
 ## Roadmap
 
 - [x] **Phase 1:** solo timer, panda scene, sound, task names, history, deploy to Vercel
-- [ ] **Phase 2:** installable PWA: works offline, notifications
+- [x] **Phase 2:** installable PWA: works offline, update prompt, "time is up" card
 - [ ] **Phase 3:** Express API, PostgreSQL (Neon), accounts, stats
 - [ ] **Phase 4:** Docker, AWS Lambda, deploy from GitHub Actions
 - [ ] **Phase 5:** duo mode: two pandas, one shared timer over API Gateway WebSocket
