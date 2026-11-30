@@ -18,7 +18,7 @@ export function TaskInput({ value, onChange }: TaskInputProps) {
         value={value}
         onChange={(event) => onChange(event.target.value)}
         maxLength={MAX_TASK_LENGTH}
-        placeholder="What are you focusing on?"
+        placeholder="What are you focusing on? (optional)"
         autoComplete="off"
         className="w-full rounded-full border border-slate-300 bg-white px-5 py-3 text-center text-slate-800 placeholder:text-slate-400 focus-visible:border-emerald-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
       />

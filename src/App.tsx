@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import { FinishCard } from './components/FinishCard'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
 import { TodayHistory } from './components/TodayHistory'
+import { getFinishMessage } from './finish/finishMessage'
 import { getTodaySessions } from './history/history'
 import { useSessions } from './history/useSessions'
 import { UpdatePrompt } from './pwa/UpdatePrompt'
@@ -15,9 +17,12 @@ import { useTimer } from './timer/useTimer'
 function App() {
   const [task, setTask] = useState('')
   const { sessions, addFocusSession } = useSessions()
+  // The session that just ended, shown on the "time is up" card until the user moves on.
+  const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(null)
 
   function handleFinish(finishedMode: Mode) {
     playChime(finishedMode)
+    setFinished({ mode: finishedMode, task })
     // Only finished focus sessions go into the history. The task name is kept for the next one.
     if (finishedMode === 'focus') addFocusSession(task, DURATIONS_MS.focus)
   }
@@ -34,6 +39,8 @@ function App() {
     // Browsers only allow sound after a click, so get audio ready now for the chime later.
     unlockAudio()
     timer.start()
+    // Starting the next session, from the card or the timer, puts the card away.
+    setFinished(null)
   }
 
   const [preview, setPreview] = useState<ScenePreviewState>({
@@ -54,7 +61,16 @@ function App() {
         <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} />
       </div>
 
-      <TaskInput value={task} onChange={setTask} />
+      {/* The task name belongs to focus sessions, so breaks don't ask for one.
+          It can still be typed or changed while a focus session runs. */}
+      {timer.mode === 'focus' ? (
+        <TaskInput value={task} onChange={setTask} />
+      ) : (
+        // Same size as the input, so nothing below jumps when it swaps.
+        <p className="w-full max-w-sm rounded-full border border-transparent px-5 py-3 text-center text-slate-500">
+          Enjoy your break 🍔
+        </p>
+      )}
 
       <TimerControls
         mode={timer.mode}
@@ -71,6 +87,14 @@ function App() {
       {import.meta.env.DEV && <ScenePreview value={preview} onChange={setPreview} />}
 
       <UpdatePrompt timerStatus={timer.status} />
+
+      {finished && (
+        <FinishCard
+          message={getFinishMessage(finished.mode, finished.task)}
+          onStart={handleStart}
+          onClose={() => setFinished(null)}
+        />
+      )}
     </main>
   )
 }
