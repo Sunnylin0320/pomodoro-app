@@ -1,17 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import { loadEnv } from './env.ts'
 
+// Made up, for tests only.
+const DATABASE_URL = 'postgresql://user:password@localhost:5432/pomodoro'
+
 describe('loadEnv', () => {
-  it('uses defaults when nothing is set', () => {
-    expect(loadEnv({})).toEqual({ NODE_ENV: 'development', PORT: 3000 })
+  it('uses defaults for everything except the database', () => {
+    expect(loadEnv({ DATABASE_URL })).toEqual({ NODE_ENV: 'development', PORT: 3000, DATABASE_URL })
   })
 
   it('turns PORT from text into a number', () => {
-    expect(loadEnv({ PORT: '8080' }).PORT).toBe(8080)
+    expect(loadEnv({ DATABASE_URL, PORT: '8080' }).PORT).toBe(8080)
   })
 
   it('stops with a message that names the bad variable', () => {
-    expect(() => loadEnv({ PORT: 'eighty' })).toThrow(/PORT/)
-    expect(() => loadEnv({ NODE_ENV: 'staging' })).toThrow(/NODE_ENV/)
+    expect(() => loadEnv({ DATABASE_URL, PORT: 'eighty' })).toThrow(/PORT/)
+    expect(() => loadEnv({ DATABASE_URL, NODE_ENV: 'staging' })).toThrow(/NODE_ENV/)
+  })
+
+  it('requires a PostgreSQL connection string', () => {
+    expect(() => loadEnv({})).toThrow(/DATABASE_URL/)
+    expect(() => loadEnv({ DATABASE_URL: 'mysql://localhost/pomodoro' })).toThrow(/DATABASE_URL/)
   })
 })

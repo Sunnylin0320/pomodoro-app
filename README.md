@@ -47,6 +47,7 @@ The whole timer is one scene, driven by how much time is left.
 | Tailwind CSS v4 | Styles next to the markup; custom animations are defined in one `@theme` block |
 | Vitest | Same config as Vite, so tests run in milliseconds |
 | oxlint | A fast linter. It caught a real bug (see below) |
+| Express 5 + Drizzle ORM | The API, and type-safe SQL against PostgreSQL on Neon |
 | vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
 
@@ -116,6 +117,14 @@ npm run build       # type-check and build the web app to apps/web/dist/
 
 Run these from the repository root. They are passed on to the right workspace.
 
+The API needs a PostgreSQL database. Copy `apps/api/.env.example` to
+`apps/api/.env` and fill in your connection strings, then create the tables:
+
+```bash
+npm run db:migrate -w @pomodoro/api    # apply the SQL migrations in apps/api/drizzle/
+npm run db:generate -w @pomodoro/api   # after changing src/db/schema.ts: write a new migration
+```
+
 In development, a "Scene preview" panel lets you move through every scene
 without waiting for the timer.
 
@@ -138,6 +147,7 @@ apps/api/src/           The Express API
 ├── app.ts              Middleware and routes, without starting a server
 ├── server.ts           Starts the API on a port
 ├── config/env.ts       Environment variables, checked with Zod at startup
+├── db/                 Drizzle schema (users, focus_sessions) and the connection pool
 └── middleware/         404 and error handling, in one error shape
 
 packages/shared/src/    Code for both the web app and the API

@@ -9,6 +9,8 @@ const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // Environment variables are always strings, so coerce "3000" to 3000.
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+  // Neon's pooled connection string. Required: the API cannot work without it.
+  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: 'must be a postgresql:// connection string' }),
 })
 
 export type Env = z.infer<typeof EnvSchema>

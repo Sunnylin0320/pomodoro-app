@@ -1,15 +1,30 @@
 import request from 'supertest'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createApp } from './app.ts'
 
-const app = createApp()
+const databaseUp = async () => {}
+const databaseDown = async () => {
+  throw new Error('connection refused')
+}
+
+const app = createApp({ checkDatabase: databaseUp })
 
 describe('GET /api/health', () => {
   it('says the API is up', async () => {
     const response = await request(app).get('/api/health')
 
     expect(response.status).toBe(200)
-    expect(response.body).toEqual({ status: 'ok' })
+    expect(response.body).toEqual({ status: 'ok', database: 'ok' })
+  })
+
+  it('answers 503 when the database does not', async () => {
+    // The handler logs the failure; keep the test output clean.
+    const silence = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const response = await request(createApp({ checkDatabase: databaseDown })).get('/api/health')
+    silence.mockRestore()
+
+    expect(response.status).toBe(503)
+    expect(response.body).toEqual({ status: 'error', database: 'unreachable' })
   })
 
   it('does not say which framework runs the API', async () => {
