@@ -41,6 +41,10 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Type check
+        # The shared package. The web app is type-checked by its build below.
+        run: npm run typecheck
+
       - name: Test
         # Runs once and exits. Plain `npm test` would start watch mode and never finish.
         run: npm run test:run

@@ -1,5 +1,4 @@
-import { formatTime } from './format'
-import type { Mode, Status } from './timer'
+import { formatTime, type Mode, type Status } from '@pomodoro/shared'
 
 export const APP_NAME = 'Panda Pomodoro'
 

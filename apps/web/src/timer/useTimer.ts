@@ -10,7 +10,7 @@ import {
   type Mode,
   type Status,
   type TimerState,
-} from './timer'
+} from '@pomodoro/shared'
 
 /** How often the screen refreshes while the timer runs. */
 const TICK_MS = 250

@@ -9,7 +9,7 @@ import {
   pause,
   reset,
   start,
-} from './timer'
+} from './timer.ts'
 
 const MINUTE = 60_000
 

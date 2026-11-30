@@ -4,7 +4,7 @@
 // here draws anything: these functions answer "what should be on screen right
 // now?", and the SVG components draw the answer.
 
-import type { Mode } from '../timer/timer'
+import type { Mode } from '@pomodoro/shared'
 
 export type PandaPose = 'standing' | 'sitting' | 'lying' | 'eating' | 'sleeping'
 

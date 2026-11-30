@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { Mode, Status } from '../timer/timer'
+import type { Mode, Status } from '@pomodoro/shared'
 import { Bamboo } from './Bamboo'
 import { Cheeseburger } from './Cheeseburger'
 import { Panda } from './Panda'

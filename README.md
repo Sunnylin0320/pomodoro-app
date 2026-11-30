@@ -103,30 +103,41 @@ The full design, including the plans for accounts and two-person rooms, is in
 You need Node.js 20.19+ or 22.12+ (required by Vite 8).
 
 ```bash
-npm install
-npm run dev       # http://localhost:5173
-npm test          # Vitest in watch mode
-npm run lint      # oxlint
-npm run build     # type-check and build to dist/
+npm install         # installs every workspace
+npm run dev         # http://localhost:5173
+npm test            # Vitest in watch mode, all workspaces
+npm run lint        # oxlint
+npm run typecheck   # type-check the shared package
+npm run build       # type-check and build the web app to apps/web/dist/
 ```
+
+Run these from the repository root. They are passed on to the right workspace.
 
 In development, a "Scene preview" panel lets you move through every scene
 without waiting for the timer.
 
 ## Project structure
 
+A monorepo with npm workspaces, so the web app and the API (coming in phase 3)
+can share the timer logic.
+
 ```
-src/
-├── timer/      Timer logic (pure functions), useTimer hook, tab title
-├── scene/      The SVG scene: sky, panda, cheeseburger, bamboo
-├── history/    Focus sessions, localStorage, useSessions hook
-├── sound/      The Web Audio chime
-├── finish/     What the "time is up" card says
-├── pwa/        Update prompt: when to offer a new version
-└── components/ Task input, timer controls, today's history, "time is up" card
+apps/web/src/           The React app
+├── timer/              useTimer hook, tab title
+├── scene/              The SVG scene: sky, panda, cheeseburger, bamboo
+├── history/            Focus sessions, localStorage, useSessions hook
+├── sound/              The Web Audio chime
+├── finish/             What the "time is up" card says
+├── pwa/                Update prompt: when to offer a new version
+└── components/         Task input, timer controls, today's history, "time is up" card
+
+packages/shared/src/    Code for both the web app and the API
+├── timer.ts            Timer logic (pure functions)
+└── format.ts           Milliseconds to "mm:ss"
 ```
 
-Tests sit next to the code they test (`*.test.ts`).
+`@pomodoro/shared` is used straight from its TypeScript source, with no build
+step. Tests sit next to the code they test (`*.test.ts`).
 
 ## Roadmap
 

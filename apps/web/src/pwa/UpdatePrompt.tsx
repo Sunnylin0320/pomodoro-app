@@ -1,5 +1,5 @@
 import { useRegisterSW } from 'virtual:pwa-register/react'
-import type { Status } from '../timer/timer'
+import type { Status } from '@pomodoro/shared'
 import { shouldShowUpdate, UPDATE_CHECK_INTERVAL_MS } from './updateRules'
 
 type UpdatePromptProps = {

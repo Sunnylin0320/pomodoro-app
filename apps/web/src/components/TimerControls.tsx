@@ -1,5 +1,4 @@
-import { formatTime } from '../timer/format'
-import type { Mode, Status } from '../timer/timer'
+import { formatTime, type Mode, type Status } from '@pomodoro/shared'
 
 type TimerControlsProps = {
   mode: Mode

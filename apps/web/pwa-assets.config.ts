@@ -4,7 +4,7 @@ import {
 } from '@vite-pwa/assets-generator/config'
 
 // Generates the PWA icons from the favicon. Run it again after the favicon changes:
-//   npx pwa-assets-generator
+//   npm run icons -w @pomodoro/web
 // The output goes to public/ and is committed, so the build does not depend on it.
 
 // The page background (Tailwind's emerald-50), so the icons match the app.

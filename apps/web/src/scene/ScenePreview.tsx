@@ -1,4 +1,4 @@
-import type { Mode } from '../timer/timer'
+import type { Mode } from '@pomodoro/shared'
 
 export type ScenePreviewState = {
   enabled: boolean

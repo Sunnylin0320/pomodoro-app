@@ -5,7 +5,7 @@
 // `unlockAudio()` from a click handler (the Start button) before the chime is
 // needed; `playChime()` stays silent until then.
 
-import type { Mode } from '../timer/timer'
+import type { Mode } from '@pomodoro/shared'
 
 // Tweak the sound here.
 const VOLUME = 0.25

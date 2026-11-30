@@ -1,5 +1,5 @@
 import { formatDuration } from '../history/history'
-import { DURATIONS_MS, type Mode } from '../timer/timer'
+import { DURATIONS_MS, type Mode } from '@pomodoro/shared'
 
 /** What the "time is up" card says. */
 export type FinishMessage = {

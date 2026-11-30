@@ -1,0 +1,21 @@
+{
+  // Only used to type-check this package (npm run typecheck). The web app and
+  // the API read the TypeScript source directly, so nothing is built here.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["ES2023"],
+    // No DOM and no Node.js types: shared code must run in both places.
+    "types": [],
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}

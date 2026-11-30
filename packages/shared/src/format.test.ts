@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatTime } from './format'
+import { formatTime } from './format.ts'
 
 describe('formatTime', () => {
   it('formats whole minutes', () => {

@@ -11,7 +11,7 @@ import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
 import { playChime, unlockAudio } from './sound/chime'
 import { getDocumentTitle } from './timer/title'
-import { DURATIONS_MS, type Mode } from './timer/timer'
+import { DURATIONS_MS, type Mode } from '@pomodoro/shared'
 import { useTimer } from './timer/useTimer'
 
 function App() {
