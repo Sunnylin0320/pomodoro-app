@@ -872,8 +872,11 @@ same countdown, whatever their device clocks say.
 - The session lives in a cookie with `HttpOnly` (JavaScript cannot read it),
   `Secure` (HTTPS only), and `SameSite=Lax`.
 - Login errors do not reveal whether an email is registered.
-- Token format, a signed stateless token or a server-side session table, is
-  decided in phase 3 (see [open decisions](#19-open-decisions-and-risks)).
+- Sessions are rows in a `user_sessions` table. The cookie holds 32 random
+  bytes; the table keeps only their SHA-256 hash, so a leaked table cannot be
+  used to log in. Logging out deletes the row, so the token stops working at
+  once. Sessions last 30 days and are extended while in use.
+- Every login issues a new token (no session fixation).
 
 ### Authorization
 
@@ -888,7 +891,7 @@ same countdown, whatever their device clocks say.
 
 - Every request body, query string, and WebSocket message is validated with Zod.
 - JSON bodies are limited to 10 KB.
-- Task names are limited to 100 characters.
+- Task names are limited to 80 characters, in the web app and by a database constraint.
 
 ### Rate limiting **(proposed values)**
 
@@ -1050,6 +1053,9 @@ free" offers in the table above apply to this account is checked in phase 4.
 | TypeScript on both frontend and backend (Node.js + Express) | One language end to end. The frontend and backend share types, Zod schemas, and `timer.ts`, so both sides compute the timer the same way. Express is the most common Node.js framework in job postings. |
 | Monorepo with npm workspaces | Shared code without publishing packages. One pull request can change frontend, backend, and shared code together. |
 | Layered backend: routes, controllers, services | Services have no HTTP code, so they are easy to test and reused by REST and WebSocket. |
+| Sessions in a database table, not signed tokens (JWT) | Logout and "log out everywhere" take effect at once, and there is no signing key to protect. Every request reads the database anyway, so the extra lookup costs almost nothing. |
+| Argon2id from `node:crypto` (Node.js 24.7+) | No native add-on to compile for Docker or Lambda. OWASP's settings: 19 MiB, 2 passes, 1 lane. |
+| API tests run on PGlite (Postgres in WebAssembly) | Real constraints, joins, and migrations in every test, with no database server or password in CI. |
 | Scene is driven by `progress` (0 to 1) and `status` only | The animation has no state of its own, so it can never drift from the timer. |
 | Panda poses are discrete (stand, sit, lie, eat, sleep) with smooth transitions | Continuous shape morphing is much harder and often looks odd. The sky and sun change continuously. |
 | A new version waits for the user (`registerType: 'prompt'`), and is only offered while the timer is idle | Reloading resets the timer, so an automatic update could end a running session. |
@@ -1076,7 +1082,6 @@ free" offers in the table above apply to this account is checked in phase 4.
 | Topic | Options | Leaning | Decide in |
 |---|---|---|---|
 | ORM and migrations | Prisma or Drizzle | — | Phase 3 |
-| Auth token | Signed stateless token in an `HttpOnly` cookie, or a server-side session table | — | Phase 3 |
 | Page routing | React Router or a simpler hand-written router | React Router | Phase 3 |
 | Running Express on Lambda | Lambda Web Adapter with a container image, or Lambda Web Functions (new in 2026-10, no adapter) | **Web Adapter**: keeps Docker in the project, and Web Functions did not launch in London | Phase 4 |
 | Lambda memory | 256 MB to 1 GB | 512 MB, then tune using cold start times | Phase 4 |
