@@ -4,7 +4,13 @@ import { createDatabase, pingDatabase } from './db/client.ts'
 
 const env = loadEnv()
 const { db, pool } = createDatabase(env.DATABASE_URL)
-const app = createApp({ checkDatabase: () => pingDatabase(db) })
+const app = createApp({
+  db,
+  checkDatabase: () => pingDatabase(db),
+  appOrigin: env.APP_ORIGIN,
+  // Browsers only send Secure cookies over HTTPS, which local development does not use.
+  cookies: { secure: env.NODE_ENV === 'production' },
+})
 
 const server = app.listen(env.PORT, (error) => {
   if (error) throw error

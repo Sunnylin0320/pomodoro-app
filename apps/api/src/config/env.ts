@@ -11,6 +11,8 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
   // Neon's pooled connection string. Required: the API cannot work without it.
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: 'must be a postgresql:// connection string' }),
+  // Where the web app runs. Requests that change data must come from here (CSRF protection).
+  APP_ORIGIN: z.url().default('http://localhost:5173'),
 })
 
 export type Env = z.infer<typeof EnvSchema>

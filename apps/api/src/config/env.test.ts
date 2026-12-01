@@ -6,7 +6,12 @@ const DATABASE_URL = 'postgresql://user:password@localhost:5432/pomodoro'
 
 describe('loadEnv', () => {
   it('uses defaults for everything except the database', () => {
-    expect(loadEnv({ DATABASE_URL })).toEqual({ NODE_ENV: 'development', PORT: 3000, DATABASE_URL })
+    expect(loadEnv({ DATABASE_URL })).toEqual({
+      NODE_ENV: 'development',
+      PORT: 3000,
+      DATABASE_URL,
+      APP_ORIGIN: 'http://localhost:5173',
+    })
   })
 
   it('turns PORT from text into a number', () => {

@@ -1,13 +1,12 @@
 import request from 'supertest'
-import { describe, expect, it, vi } from 'vitest'
-import { createApp } from './app.ts'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { createTestApp, TEST_ORIGIN } from './test/testApp.ts'
 
-const databaseUp = async () => {}
-const databaseDown = async () => {
-  throw new Error('connection refused')
-}
+let app: Awaited<ReturnType<typeof createTestApp>>['app']
 
-const app = createApp({ checkDatabase: databaseUp })
+beforeAll(async () => {
+  ;({ app } = await createTestApp())
+})
 
 describe('GET /api/health', () => {
   it('says the API is up', async () => {
@@ -18,19 +17,25 @@ describe('GET /api/health', () => {
   })
 
   it('answers 503 when the database does not', async () => {
+    const { app: brokenApp } = await createTestApp({
+      checkDatabase: async () => {
+        throw new Error('connection refused')
+      },
+    })
     // The handler logs the failure; keep the test output clean.
     const silence = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const response = await request(createApp({ checkDatabase: databaseDown })).get('/api/health')
+    const response = await request(brokenApp).get('/api/health')
     silence.mockRestore()
 
     expect(response.status).toBe(503)
     expect(response.body).toEqual({ status: 'error', database: 'unreachable' })
   })
 
-  it('does not say which framework runs the API', async () => {
+  it('sends secure headers and does not say which framework runs the API', async () => {
     const response = await request(app).get('/api/health')
 
     expect(response.headers['x-powered-by']).toBeUndefined()
+    expect(response.headers['x-content-type-options']).toBe('nosniff')
   })
 })
 
@@ -45,6 +50,7 @@ describe('errors', () => {
   it('answers a broken JSON body with 400', async () => {
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_ORIGIN)
       .set('Content-Type', 'application/json')
       .send('{ not json')
 
@@ -55,9 +61,27 @@ describe('errors', () => {
   it('refuses a body over 10 KB with 413', async () => {
     const response = await request(app)
       .post('/api/health')
+      .set('Origin', TEST_ORIGIN)
       .send({ text: 'x'.repeat(11 * 1024) })
 
     expect(response.status).toBe(413)
     expect(response.body.error.code).toBe('BODY_TOO_LARGE')
+  })
+})
+
+describe('CSRF protection', () => {
+  it('refuses a request that changes data without our Origin', async () => {
+    const noOrigin = await request(app).post('/api/auth/logout')
+    const otherSite = await request(app).post('/api/auth/logout').set('Origin', 'https://evil.example')
+
+    expect(noOrigin.status).toBe(403)
+    expect(otherSite.status).toBe(403)
+    expect(otherSite.body.error.code).toBe('FORBIDDEN_ORIGIN')
+  })
+
+  it('lets reads through from anywhere', async () => {
+    const response = await request(app).get('/api/health').set('Origin', 'https://evil.example')
+
+    expect(response.status).toBe(200)
   })
 })
