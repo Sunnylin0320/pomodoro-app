@@ -6,6 +6,7 @@ import {
   getTodaySessions,
   getTotalMs,
   MAX_TASK_LENGTH,
+  mergeSessions,
   startOfDay,
   type Session,
 } from './history'
@@ -36,6 +37,20 @@ describe('addSession', () => {
 
     expect(after.map((s) => s.id)).toEqual(['a', 'b'])
     expect(before).toHaveLength(1)
+  })
+})
+
+describe('mergeSessions', () => {
+  it('keeps each session once, oldest first', () => {
+    const merged = mergeSessions([session('b', at(10)), session('a', at(9))], [session('b', at(10)), session('c', at(11))])
+
+    expect(merged.map((s) => s.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('keeps the copy from the later list', () => {
+    const fromServer = { ...session('a', at(9)), task: 'Saved' }
+
+    expect(mergeSessions([session('a', at(9))], [fromServer])).toEqual([fromServer])
   })
 })
 

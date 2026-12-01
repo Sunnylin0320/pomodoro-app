@@ -13,9 +13,10 @@ export const STORAGE_KEY = 'panda-pomodoro:sessions:v1'
 /** The part of localStorage we use. Tests pass in a fake. */
 export type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>
 
-export function loadSessions(store: KeyValueStore = localStorage): Session[] {
+/** `key` lets the outbox keep its own list next to this one. */
+export function loadSessions(store: KeyValueStore = localStorage, key = STORAGE_KEY): Session[] {
   try {
-    const raw = store.getItem(STORAGE_KEY)
+    const raw = store.getItem(key)
     if (raw === null) return []
 
     const data: unknown = JSON.parse(raw)
@@ -28,9 +29,13 @@ export function loadSessions(store: KeyValueStore = localStorage): Session[] {
 }
 
 /** Returns false if the sessions could not be saved, for example when storage is full. */
-export function saveSessions(sessions: readonly Session[], store: KeyValueStore = localStorage): boolean {
+export function saveSessions(
+  sessions: readonly Session[],
+  store: KeyValueStore = localStorage,
+  key = STORAGE_KEY,
+): boolean {
   try {
-    store.setItem(STORAGE_KEY, JSON.stringify(sessions))
+    store.setItem(key, JSON.stringify(sessions))
     return true
   } catch {
     return false

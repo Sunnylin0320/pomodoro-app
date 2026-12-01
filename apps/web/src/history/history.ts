@@ -28,6 +28,17 @@ export function addSession(sessions: readonly Session[], session: Session): Sess
   return [...sessions, session]
 }
 
+/**
+ * Puts lists together with each session once, oldest first. The same session
+ * can be in two lists for a moment, for example in the outbox and in the
+ * server's answer; the copy in the later list wins.
+ */
+export function mergeSessions(...lists: (readonly Session[])[]): Session[] {
+  const byId = new Map<string, Session>()
+  for (const session of lists.flat()) byId.set(session.id, session)
+  return [...byId.values()].sort((a, b) => a.endedAt - b.endedAt)
+}
+
 /** Midnight at the start of the day that contains `now`, in the user's local time zone. */
 export function startOfDay(now: number): number {
   const date = new Date(now)

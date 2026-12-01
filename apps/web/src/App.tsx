@@ -18,8 +18,10 @@ import { useTimer } from './timer/useTimer'
 
 function App() {
   const [task, setTask] = useState('')
-  const { sessions, addFocusSession } = useSessions()
   const auth = useAuth()
+  // While the app is still asking who is logged in, the owner is not known yet (undefined).
+  const owner = auth.state.status === 'loading' ? undefined : auth.state.status === 'ready' ? (auth.state.user?.id ?? null) : null
+  const { sessions, pendingIds, addFocusSession } = useSessions(owner)
   // The session that just ended, shown on the "time is up" card until the user moves on.
   const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(null)
 
@@ -87,7 +89,7 @@ function App() {
         onSkip={timer.skip}
       />
 
-      <TodayHistory sessions={getTodaySessions(sessions, timer.now)} />
+      <TodayHistory sessions={getTodaySessions(sessions, timer.now)} pendingIds={pendingIds} />
 
       {import.meta.env.DEV && <ScenePreview value={preview} onChange={setPreview} />}
 
