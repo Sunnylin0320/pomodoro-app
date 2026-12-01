@@ -6,6 +6,7 @@ import type { CookieSettings } from './lib/cookies.ts'
 import { checkOrigin } from './middleware/checkOrigin.ts'
 import { errorHandler, notFound } from './middleware/errors.ts'
 import { authRoutes } from './modules/auth/routes.ts'
+import { focusSessionRoutes } from './modules/focus-sessions/routes.ts'
 
 /** What the app needs from the outside world. Tests pass their own. */
 export type AppDependencies = {
@@ -48,6 +49,7 @@ export function createApp({ db, checkDatabase, appOrigin, cookies }: AppDependen
   })
 
   app.use('/api/auth', authRoutes(db, cookies))
+  app.use('/api/sessions', focusSessionRoutes(db, cookies))
 
   // Order matters: these run only if nothing above has answered.
   app.use(notFound)

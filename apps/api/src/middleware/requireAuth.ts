@@ -1,4 +1,5 @@
-import type { RequestHandler } from 'express'
+import type { PublicUser } from '@pomodoro/shared'
+import type { RequestHandler, Response } from 'express'
 import type { Database } from '../db/client.ts'
 import { type CookieSettings, setSessionCookie } from '../lib/cookies.ts'
 import { HttpError } from '../lib/httpError.ts'
@@ -19,4 +20,14 @@ export function requireAuth(db: Database, cookies: CookieSettings): RequestHandl
     res.locals.user = session.user
     next()
   }
+}
+
+/**
+ * The logged-in user, for routes behind requireAuth. Throws if requireAuth did
+ * not run, so a route that forgot it fails loudly instead of acting as nobody.
+ */
+export function currentUser(res: Response): PublicUser {
+  const { user } = res.locals
+  if (!user) throw new Error('currentUser() needs requireAuth to run first.')
+  return user
 }

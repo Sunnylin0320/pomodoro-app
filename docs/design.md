@@ -683,6 +683,7 @@ Content-Type: application/json
 Cookie: session=…
 
 {
+  "id": "3b241101-e2bb-4255-8caf-4136c566a962",
   "taskName": "Write README",
   "startedAt": 1795000000000,
   "plannedSeconds": 1500,
@@ -691,16 +692,22 @@ Cookie: session=…
 }
 ```
 
-Response `201 Created`:
+The web app makes the `id` with `crypto.randomUUID()`. Sending the same
+request again is safe: the API keeps one copy and answers `200` with it
+(`INSERT … ON CONFLICT DO NOTHING`).
+
+Response `201 Created` (or `200 OK` for a repeat):
 
 ```json
 {
-  "id": "6f1c…",
-  "taskName": "Write README",
-  "startedAt": 1795000000000,
-  "plannedSeconds": 1500,
-  "actualSeconds": 1500,
-  "completed": true
+  "session": {
+    "id": "3b241101-e2bb-4255-8caf-4136c566a962",
+    "taskName": "Write README",
+    "startedAt": 1795000000000,
+    "plannedSeconds": 1500,
+    "actualSeconds": 1500,
+    "completed": true
+  }
 }
 ```
 
@@ -1053,6 +1060,7 @@ free" offers in the table above apply to this account is checked in phase 4.
 | TypeScript on both frontend and backend (Node.js + Express) | One language end to end. The frontend and backend share types, Zod schemas, and `timer.ts`, so both sides compute the timer the same way. Express is the most common Node.js framework in job postings. |
 | Monorepo with npm workspaces | Shared code without publishing packages. One pull request can change frontend, backend, and shared code together. |
 | Layered backend: routes, controllers, services | Services have no HTTP code, so they are easy to test and reused by REST and WebSocket. |
+| The client makes each focus session's id, and saving is idempotent | A save can be retried after a dropped connection, or sent later from an offline queue, without counting a session twice. A repeated id that belongs to someone else answers 409 and reveals nothing. |
 | Sessions in a database table, not signed tokens (JWT) | Logout and "log out everywhere" take effect at once, and there is no signing key to protect. Every request reads the database anyway, so the extra lookup costs almost nothing. |
 | Argon2id from `node:crypto` (Node.js 24.7+) | No native add-on to compile for Docker or Lambda. OWASP's settings: 19 MiB, 2 passes, 1 lane. |
 | API tests run on PGlite (Postgres in WebAssembly) | Real constraints, joins, and migrations in every test, with no database server or password in CI. |
