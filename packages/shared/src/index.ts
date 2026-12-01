@@ -2,5 +2,6 @@
 // code, so it runs the same on both sides.
 
 export * from './auth.ts'
+export * from './focusSessions.ts'
 export * from './format.ts'
 export * from './timer.ts'
