@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import pg from 'pg'
 import * as schema from './schema.ts'
 
@@ -23,7 +24,11 @@ export function createDatabase(url: string) {
   return { db, pool }
 }
 
-export type Database = ReturnType<typeof createDatabase>['db']
+/**
+ * Any Drizzle PostgreSQL database with our schema. In production it talks to
+ * Neon through node-postgres; the tests use an in-memory PGlite instead.
+ */
+export type Database = PgDatabase<PgQueryResultHKT, typeof schema>
 
 /** Throws if the database cannot answer a trivial query. */
 export async function pingDatabase(db: Database): Promise<void> {

@@ -58,3 +58,23 @@ export const focusSessions = pgTable(
     check('focus_sessions_seconds_valid', sql`${t.plannedSeconds} > 0 and ${t.actualSeconds} >= 0`),
   ],
 )
+
+/**
+ * Logged-in sessions. The browser keeps a random token in an HttpOnly cookie;
+ * this table keeps only the token's SHA-256 hash, so a leaked copy of the
+ * table cannot be used to log in. Deleting a row logs that device out.
+ */
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    /** SHA-256 of the cookie token, as hex. */
+    id: text().primaryKey(),
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    expiresAt: timestamptz().notNull(),
+    createdAt: timestamptz().notNull().defaultNow(),
+  },
+  // "Log out everywhere" deletes all of one user's sessions.
+  (t) => [index('user_sessions_user_idx').on(t.userId)],
+)
