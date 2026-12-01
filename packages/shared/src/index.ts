@@ -3,5 +3,6 @@
 
 export * from './auth.ts'
 export * from './focusSessions.ts'
+export * from './stats.ts'
 export * from './format.ts'
 export * from './timer.ts'
