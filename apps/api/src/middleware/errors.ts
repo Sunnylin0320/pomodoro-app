@@ -1,4 +1,5 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express'
+import { HttpError } from '../lib/httpError.ts'
 
 /** The one shape every error response has (see docs/design.md, "API"). */
 export type ErrorBody = {
@@ -19,6 +20,12 @@ export const notFound: RequestHandler = (_req, res) => {
  * is an error handler because it takes four arguments, so `_next` must stay.
  */
 export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
+  // Errors our own code threw on purpose already know their answer.
+  if (error instanceof HttpError) {
+    res.status(error.status).json(errorBody(error.code, error.message))
+    return
+  }
+
   // express.json() marks a body it cannot read with a 4xx status and a type.
   const status = typeof error?.status === 'number' ? error.status : 500
 
