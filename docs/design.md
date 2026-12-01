@@ -664,7 +664,7 @@ Notes:
 | POST | `/api/auth/guest` | Create a guest account with demo data | 4 |
 | GET | `/api/sessions` | List my focus sessions | 3 |
 | POST | `/api/sessions` | Save a focus session | 3 |
-| GET | `/api/stats?range=week` | My focus totals | 3 |
+| GET | `/api/stats?range=week&tz=Europe/London` | My focus time and completed sessions per day, in my time zone (`range` is `week` or `month`) | 3 |
 | POST | `/api/rooms` | Create a room, returns an invite code | 5 |
 | POST | `/api/rooms/{code}/join` | Join a room | 5 |
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
@@ -1060,6 +1060,7 @@ free" offers in the table above apply to this account is checked in phase 4.
 | TypeScript on both frontend and backend (Node.js + Express) | One language end to end. The frontend and backend share types, Zod schemas, and `timer.ts`, so both sides compute the timer the same way. Express is the most common Node.js framework in job postings. |
 | Monorepo with npm workspaces | Shared code without publishing packages. One pull request can change frontend, backend, and shared code together. |
 | Layered backend: routes, controllers, services | Services have no HTTP code, so they are easy to test and reused by REST and WebSocket. |
+| Stats count days in the user's time zone, sent by IANA name | A day depends on where you are, and London changes its UTC offset twice a year. PostgreSQL's `AT TIME ZONE` with a zone name applies each day's own offset. Offsets like `+08:00` are refused, because PostgreSQL reads them with the sign flipped. |
 | The client makes each focus session's id, and saving is idempotent | A save can be retried after a dropped connection, or sent later from an offline queue, without counting a session twice. A repeated id that belongs to someone else answers 409 and reveals nothing. |
 | Sessions in a database table, not signed tokens (JWT) | Logout and "log out everywhere" take effect at once, and there is no signing key to protect. Every request reads the database anyway, so the extra lookup costs almost nothing. |
 | Argon2id from `node:crypto` (Node.js 24.7+) | No native add-on to compile for Docker or Lambda. OWASP's settings: 19 MiB, 2 passes, 1 lane. |
