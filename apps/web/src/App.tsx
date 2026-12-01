@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { AccountButton } from './components/AccountButton'
 import { FinishCard } from './components/FinishCard'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
@@ -6,6 +7,7 @@ import { TodayHistory } from './components/TodayHistory'
 import { getFinishMessage } from './finish/finishMessage'
 import { getTodaySessions } from './history/history'
 import { useSessions } from './history/useSessions'
+import { useAuth } from './auth/useAuth'
 import { UpdatePrompt } from './pwa/UpdatePrompt'
 import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
@@ -17,6 +19,7 @@ import { useTimer } from './timer/useTimer'
 function App() {
   const [task, setTask] = useState('')
   const { sessions, addFocusSession } = useSessions()
+  const auth = useAuth()
   // The session that just ended, shown on the "time is up" card until the user moves on.
   const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(null)
 
@@ -56,7 +59,9 @@ function App() {
     : { mode: timer.mode, status: timer.status, progress: timer.progress }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 py-10">
+    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 py-10">
+      <AccountButton auth={auth} />
+
       <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
         <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} />
       </div>
