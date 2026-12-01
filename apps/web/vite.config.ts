@@ -6,8 +6,16 @@ import { VitePWA } from 'vite-plugin-pwa'
 // The page background (Tailwind's emerald-50). Also used in index.html and pwa-assets.config.ts.
 const appColor = '#ecfdf5'
 
+// Where the API runs in development (npm run dev:api).
+const apiTarget = process.env.API_PROXY_TARGET ?? 'http://localhost:3000'
+
 // https://vite.dev/config/
 export default defineConfig({
+  // In development, Vite passes /api requests on to the API. The browser only
+  // ever talks to one origin, as it will in production through the Vercel
+  // rewrite, so the session cookie is first-party and no CORS is needed.
+  server: { proxy: { '/api': apiTarget } },
+  preview: { proxy: { '/api': apiTarget } },
   plugins: [
     react(),
     tailwindcss(),
