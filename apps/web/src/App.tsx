@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AccountButton } from './components/AccountButton'
 import { FinishCard } from './components/FinishCard'
+import { StatsPanel } from './components/StatsPanel'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
 import { TodayHistory } from './components/TodayHistory'
@@ -22,6 +23,8 @@ function App() {
   // While the app is still asking who is logged in, the owner is not known yet (undefined).
   const owner = auth.state.status === 'loading' ? undefined : auth.state.status === 'ready' ? (auth.state.user?.id ?? null) : null
   const { sessions, pendingIds, addFocusSession } = useSessions(owner)
+  // Goes up each time a session reaches the server, so the stats ask again.
+  const savedCount = sessions.length - pendingIds.size
   // The session that just ended, shown on the "time is up" card until the user moves on.
   const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(null)
 
@@ -90,6 +93,9 @@ function App() {
       />
 
       <TodayHistory sessions={getTodaySessions(sessions, timer.now)} pendingIds={pendingIds} />
+
+      {/* key: a different user gets a fresh panel, with none of the previous user's numbers. */}
+      {owner && <StatsPanel key={owner} refreshKey={savedCount} />}
 
       {import.meta.env.DEV && <ScenePreview value={preview} onChange={setPreview} />}
 
