@@ -33,10 +33,26 @@ The whole timer is one scene, driven by how much time is left.
 - The browser tab shows the time left, so you can check it from another tab
 - Name what you are working on, if you like, even after the timer has started;
   finished focus sessions are listed under "Today". Breaks don't ask for a name
-- History is saved in the browser and survives a reload
+- History and the running timer are saved in the browser. Reload or close the
+  app and the countdown carries on; a session that ended while it was closed
+  still counts
 - Respects "reduce motion": the scene still changes, but nothing bounces or drifts
 - Installable on a phone or desktop, and works offline after the first visit
 - When a new version is out, it asks before reloading, and never during a session
+
+### With an account (optional)
+
+Logging in is optional. Without it, everything above works and history stays
+on this device. With it:
+
+- Focus sessions are saved to your account, so they follow you to other devices
+- It still works offline: a finished session shows at once, marked "Not synced",
+  and is sent when the connection comes back
+- Stats: focus time per day for the last 7 or 30 days, counted in your own time zone
+- After you log in, it offers to add the sessions this device saved before
+
+Accounts work when you run the API locally. The live demo gets them in phase 4,
+when the API is deployed to AWS.
 
 ## Tech stack
 
@@ -48,6 +64,8 @@ The whole timer is one scene, driven by how much time is left.
 | Vitest | Same config as Vite, so tests run in milliseconds |
 | oxlint | A fast linter. It caught a real bug (see below) |
 | Express 5 + Drizzle ORM | The API, and type-safe SQL against PostgreSQL on Neon |
+| Zod | One set of validation rules: the API checks requests and the web app checks forms with the same schemas |
+| PGlite | PostgreSQL compiled to WebAssembly, so API tests run against a real database with no server |
 | vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
 
@@ -76,6 +94,39 @@ timer.
 under a versioned key (`panda-pomodoro:sessions:v1`). On load, every entry is
 checked with a type guard, and broken data is ignored instead of crashing the
 app. Storage is passed in as a parameter, so tests use a fake one.
+
+**One set of rules for both sides.** Request shapes live in `packages/shared`
+as Zod schemas. The API validates requests with them, and the sign-up form
+checks its fields with the same ones, so the form and the server never disagree
+about what is valid.
+
+**Saving is idempotent, so retrying is always safe.** The web app gives every
+focus session a UUID before sending it, and the API stores it with
+`INSERT … ON CONFLICT DO NOTHING`, so a session sent twice is saved once. That
+makes offline use simple: a finished session goes into an outbox in
+`localStorage` (one per user) and shows at once; the outbox is sent when the app
+opens, after each session, and when the connection comes back. Adding this
+device's earlier sessions after login just moves them into the same outbox.
+
+**Logins are rows in a table, not JWTs.** The cookie holds 32 random bytes and
+the database keeps only their SHA-256 hash, so a leaked table cannot be used to
+log in, and logging out takes effect at once. Passwords are hashed with Argon2id
+from `node:crypto`, so there is no native add-on to build.
+
+**Days are counted in your time zone.** Stats group sessions by day with
+PostgreSQL's `AT TIME ZONE` and the browser's IANA zone name, such as
+`Europe/London`, which also handles daylight saving time. Offsets like `+08:00`
+are refused on purpose: PostgreSQL reads them with the sign flipped.
+
+**The timer survives a closed app.** A running timer is saved as the moment it
+ends, so restoring it needs no catch-up: the countdown is `endsAt - now` as
+always. A session that ended while the app was closed shows its card and is
+recorded at its real end time.
+
+**Testing found a race.** When the app opened, an outbox send already in flight
+could hide a session added a moment later. A send asked for during another now
+runs once more afterwards, and the list is read again from storage before it is
+shown.
 
 **The linter found a bug.** oxlint flagged `Date.now()` being called while
 rendering. Fixing it properly (reading the time from the timer hook) showed
@@ -125,34 +176,44 @@ npm run db:migrate -w @pomodoro/api    # apply the SQL migrations in apps/api/dr
 npm run db:generate -w @pomodoro/api   # after changing src/db/schema.ts: write a new migration
 ```
 
+To try accounts, run `npm run dev` and `npm run dev:api` together: the web
+app's dev server passes `/api` on to the API, so both share one origin and the
+login cookie just works.
+
 In development, a "Scene preview" panel lets you move through every scene
 without waiting for the timer.
 
 ## Project structure
 
-A monorepo with npm workspaces, so the web app and the API (coming in phase 3)
-can share the timer logic.
+A monorepo with npm workspaces, so the web app and the API share the timer
+logic and the request schemas.
 
 ```
 apps/web/src/           The React app
-├── timer/              useTimer hook, tab title
+├── api/                API client: JSON, the login cookie, one error type
+├── auth/               Who is logged in; form error messages
+├── timer/              useTimer hook, tab title, saving and restoring the timer
 ├── scene/              The SVG scene: sky, panda, cheeseburger, bamboo
-├── history/            Focus sessions, localStorage, useSessions hook
+├── history/            Focus sessions: localStorage, the outbox, sync with the API
+├── stats/              Stats API call and the chart's bar sizes
 ├── sound/              The Web Audio chime
 ├── finish/             What the "time is up" card says
 ├── pwa/                Update prompt: when to offer a new version
-└── components/         Task input, timer controls, today's history, "time is up" card
+└── components/         Timer controls, today's history, stats chart, account dialog, prompts
 
 apps/api/src/           The Express API
 ├── app.ts              Middleware and routes, without starting a server
 ├── server.ts           Starts the API on a port
 ├── config/env.ts       Environment variables, checked with Zod at startup
-├── db/                 Drizzle schema (users, focus_sessions) and the connection pool
-└── middleware/         404 and error handling, in one error shape
+├── db/                 Drizzle schema (users, user_sessions, focus_sessions) and the pool
+├── lib/                Passwords, login sessions, cookies, request validation
+├── middleware/         Errors in one shape, requireAuth, the Origin check
+└── modules/            auth, focus-sessions, stats: routes and services, with tests
 
 packages/shared/src/    Code for both the web app and the API
 ├── timer.ts            Timer logic (pure functions)
-└── format.ts           Milliseconds to "mm:ss"
+├── format.ts           Milliseconds to "mm:ss"
+└── auth.ts, focusSessions.ts, stats.ts    Zod schemas and types for the API
 ```
 
 `@pomodoro/shared` is used straight from its TypeScript source, with no build
@@ -162,6 +223,6 @@ step. Tests sit next to the code they test (`*.test.ts`).
 
 - [x] **Phase 1:** solo timer, panda scene, sound, task names, history, deploy to Vercel
 - [x] **Phase 2:** installable PWA: works offline, update prompt, "time is up" card
-- [ ] **Phase 3:** Express API, PostgreSQL (Neon), accounts, stats
+- [x] **Phase 3:** Express API, PostgreSQL (Neon), optional accounts, offline sync, stats, timer that survives a reload
 - [ ] **Phase 4:** Docker, AWS Lambda, deploy from GitHub Actions
-- [ ] **Phase 5:** duo mode: two pandas, one shared timer over API Gateway WebSocket
+- [ ] **Phase 5:** duo mode: join with a room code, no account needed; two pandas, one shared timer over API Gateway WebSocket

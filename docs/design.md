@@ -105,6 +105,7 @@ at a glance, whether the other person is focusing or resting.
 | FR-5 | The browser tab title shows the remaining time and mode. |
 | FR-6 | A user can enter a task name for the current focus. |
 | FR-7 | Completed focus sessions are saved and survive a page reload. |
+| FR-33 | The timer and task name survive a reload or a closed app. A running timer keeps counting down; a session that ended while the app was closed shows its card and is recorded at its real end time. (Added in phase 3.) |
 
 ### Panda scene (phase 1)
 
@@ -127,32 +128,39 @@ at a glance, whether the other person is focusing or resting.
 
 | ID | Requirement |
 |---|---|
-| FR-15 | A user can sign up, log in, and log out. |
+| FR-15 | A user can sign up, log in, and log out. Logging in is optional: without it, sessions stay on this device. |
 | FR-16 | Focus sessions are saved to the user's account. |
 | FR-17 | A user can see their stats: focus time per day and per week, and completed sessions. |
 | FR-18 | A user only sees their own data. |
+| FR-34 | Saving works offline: a finished session shows at once and is sent when the connection comes back. |
+| FR-35 | After logging in, the app offers to add the sessions this device saved before. It asks, because a shared device may hold someone else's sessions. |
 
-### Guest trial (phase 4)
+### Guest trial (phase 4, may be cut down)
+
+Duo mode no longer needs an account (2026-12-07), so a visitor can try it with
+two tabs and no guest account. The guest trial is now only for trying stats
+with demo data, and may be cut down or dropped in phase 4.
 
 | ID | Requirement |
 |---|---|
 | FR-19 | A visitor can try the app with one click, without signing up. |
 | FR-20 | A guest account comes with demo data. |
 | FR-21 | Guest accounts and their data are deleted automatically after 3 days. |
-| FR-22 | Guests see a hint: open a second tab to try duo mode. |
-| FR-23 | Guests cannot invite or join real accounts. |
+| FR-22 | ~~Guests see a hint: open a second tab to try duo mode.~~ Anyone can: duo mode needs no account. |
+| FR-23 | ~~Guests cannot invite or join real accounts.~~ Dropped: rooms are joined by code, not by account. |
 
 ### Duo mode (phase 5)
 
 | ID | Requirement |
 |---|---|
-| FR-24 | A user can create a room and get an invite link and code. |
-| FR-25 | Another user can join the room with the link or code. |
+| FR-24 | Anyone can create a room and get an invite link and code, without logging in. |
+| FR-25 | Another person can join the room with the link or code, also without logging in. A room holds at most two people. |
 | FR-26 | Both members see the same countdown, in sync. |
 | FR-27 | Either member can start, pause, reset, or skip the shared timer. |
 | FR-28 | Each member sees the other's status: focusing, on a break, or away. |
 | FR-29 | The scene shows two pandas, one for each member. |
 | FR-30 | The real-time connection opens only while in a room and closes when the user leaves. |
+| FR-36 | Each member's finished sessions are recorded by their own app, the same way as solo: to their account if logged in, otherwise on their device. The room holds no one's history. |
 
 ### Extras (phase 6)
 
@@ -258,11 +266,12 @@ second fit easily in Lambda, and nothing needs to run between requests.
 | 3 | npm workspaces | One repository with frontend, backend, and shared code |
 | 3 | Express | REST API framework |
 | 3 | Zod | Validate requests and responses, shared by frontend and backend |
-| 3 | Prisma or Drizzle **(proposed)** | ORM and database migrations |
+| 3 | Drizzle ORM + drizzle-kit | Type-safe SQL and generated SQL migrations |
+| 3 | PGlite | PostgreSQL in WebAssembly, so API tests run against a real database |
 | 3 | PostgreSQL on Neon | Managed database, free tier |
 | 3 | Argon2id | Password hashing |
 | 3 | Supertest | HTTP tests for the Express API |
-| 3 | React Router **(proposed)** | Pages: timer, login, stats, room |
+| 5 | React Router **(proposed)** | Invite links to a room. Phase 3 used dialogs instead: login and sign-up open over the timer, so a running session is never left |
 | 4 | Docker | Package the backend as a container image |
 | 4 | AWS Lambda + Lambda Web Adapter | Run the Express container per request, with no server to manage |
 | 4 | Lambda function URL | The backend's HTTPS endpoint, with no API gateway in front |
@@ -530,8 +539,7 @@ both the REST API and the WebSocket server.
 ```mermaid
 erDiagram
     USER ||--o{ FOCUS_SESSION : records
-    USER ||--o{ ROOM : creates
-    USER ||--o{ ROOM_MEMBER : joins
+    USER |o--o{ ROOM_MEMBER : "is, if logged in"
     ROOM ||--|{ ROOM_MEMBER : has
     ROOM ||--o{ ROOM_CONNECTION : "is open in"
     ROOM |o--o{ FOCUS_SESSION : "hosts"
@@ -564,7 +572,6 @@ erDiagram
     ROOM {
         uuid id PK
         string invite_code UK
-        uuid created_by FK
         string status "waiting, active, ended"
         string timer_mode "focus or break"
         string timer_status "idle, running, paused"
@@ -575,8 +582,11 @@ erDiagram
     }
 
     ROOM_MEMBER {
-        uuid room_id PK, FK
-        uuid user_id PK, FK
+        uuid id PK
+        uuid room_id FK
+        uuid user_id FK "null when not logged in"
+        string nickname
+        string token_hash "proves membership"
         string presence "focusing, break, away"
         timestamp joined_at
         timestamp left_at
@@ -585,7 +595,7 @@ erDiagram
     ROOM_CONNECTION {
         string connection_id PK "from API Gateway"
         uuid room_id FK
-        uuid user_id FK
+        uuid member_id FK
         timestamp connected_at
     }
 
@@ -609,8 +619,14 @@ erDiagram
 Notes:
 
 - **Guests are regular users** with `is_guest = true` and an `expires_at`.
-  Cleanup deletes expired guests, and their sessions, rooms, and memberships
-  are deleted with them (`ON DELETE CASCADE`).
+  Cleanup deletes expired guests, and their sessions are deleted with them
+  (`ON DELETE CASCADE`). A room member who was a guest stays in the room as a
+  nickname (`user_id` set to null).
+- **A room is joined by code, not by account** (2026-12-07). A member is a
+  row of its own: a nickname, and the user id only if they are logged in.
+  Joining returns a random member token, stored as a hash like login
+  sessions, which proves membership when asking for a WebSocket ticket. The
+  room keeps only the shared timer, never anyone's history.
 - **The room timer columns mirror `TimerState`** from `timer.ts`. The server
   stores the end timestamp, so a member who reconnects gets the correct
   remaining time. Lambda keeps nothing in memory between messages.
@@ -618,8 +634,9 @@ Notes:
   gives each open socket an id. To broadcast, the room Lambda reads the room's
   connection ids and sends the state to each one. A connection that API
   Gateway reports as gone is deleted.
-- **Phase 1 stores focus sessions in localStorage** with the same fields as
-  `FOCUS_SESSION`, so moving them to the backend in phase 3 is simple.
+- **Sessions on this device** stay in localStorage when nobody is logged in.
+  The web app converts between its own shape (end time, milliseconds) and the
+  API's (start time, seconds) in one place, `history/convert.ts`.
 - **Indexes:** `focus_session (user_id, started_at)` for history and stats,
   `user (expires_at)` for cleanup, unique `room (invite_code)`.
 - **Times** are stored as `timestamptz` in UTC. The API sends timestamps as
@@ -665,10 +682,10 @@ Notes:
 | GET | `/api/sessions` | List my focus sessions | 3 |
 | POST | `/api/sessions` | Save a focus session | 3 |
 | GET | `/api/stats?range=week&tz=Europe/London` | My focus time and completed sessions per day, in my time zone (`range` is `week` or `month`) | 3 |
-| POST | `/api/rooms` | Create a room, returns an invite code | 5 |
-| POST | `/api/rooms/{code}/join` | Join a room | 5 |
+| POST | `/api/rooms` | Create a room, returns an invite code and a member token. No login needed. | 5 |
+| POST | `/api/rooms/{code}/join` | Join a room with a nickname, returns a member token. No login needed. | 5 |
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
-| POST | `/api/rooms/{code}/ws-ticket` | Short-lived ticket to open the WebSocket | 5 |
+| POST | `/api/rooms/{code}/ws-ticket` | Short-lived ticket to open the WebSocket, for a member token | 5 |
 | WS | `wss://{api-gateway-domain}/?ticket=…` | Real-time timer sync. The ticket names the room. | 5 |
 | POST | `/api/internal/cleanup-guests` | Delete expired guests (scheduler only) | 4 |
 | GET | `/api/health` | Health check | 3 |
@@ -835,12 +852,13 @@ sequenceDiagram
     participant DB as PostgreSQL
     actor B as Partner
 
-    A->>API: POST /api/rooms
-    API->>DB: Insert room and host membership
-    API-->>A: Invite code and link
-    A-->>B: Shares the link
-    B->>API: POST /api/rooms/{code}/join
-    API->>DB: Insert membership
+    A->>API: POST /api/rooms (no login needed)
+    API->>DB: Insert room and host member
+    API-->>A: Invite code, link, and member token
+    A-->>B: Shares the code or link
+    B->>API: POST /api/rooms/{code}/join with a nickname
+    API->>DB: Insert member (at most two)
+    API-->>B: Member token
     A->>API: POST /api/rooms/{code}/ws-ticket
     A->>GW: Open socket with the ticket
     GW->>RL: $connect
@@ -891,8 +909,12 @@ same countdown, whatever their device clocks say.
   Ids in the URL are never trusted on their own.
 - A record that exists but belongs to someone else returns `404`, not `403`,
   so other users' ids cannot be discovered.
-- Room endpoints and WebSocket messages check room membership.
-- Guests cannot create rooms with, or join rooms of, real accounts (FR-23).
+- Room endpoints and WebSocket messages check room membership, proven by the
+  member token, not by a login.
+- **The room code is the key**, so it must be hard to guess and short-lived:
+  6 characters from an alphabet without look-alikes (no 0/O or 1/I/L), about
+  900 million codes; at most two members; a room expires when it is empty or
+  after 24 hours; and joining is rate limited.
 
 ### Input validation
 
@@ -907,6 +929,7 @@ same countdown, whatever their device clocks say.
 | `POST /api/auth/login` | 5 per minute |
 | `POST /api/auth/signup` | 3 per hour |
 | `POST /api/auth/guest` | 5 per hour |
+| `POST /api/rooms/{code}/join` | 10 per minute (stops guessing codes) |
 | Everything else | 100 per minute |
 
 Lambda may run several copies of the API at once, and each copy starts with
@@ -918,7 +941,7 @@ verified in phase 4.
 ### WebSocket
 
 - The socket connects only with a **ticket**: random, single use, valid for
-  60 seconds, and tied to one user and one room. The room Lambda checks it on
+  60 seconds, and tied to one room member. The room Lambda checks it on
   `$connect` and rejects the connection otherwise.
 - The `$connect` handler checks the `Origin` header against the frontend's domain.
 - Every message is checked against `ROOM_CONNECTION`, so a connection can only
@@ -957,7 +980,8 @@ verified in phase 4.
 |---|---|---|
 | Lambda cold start | First API call takes a second or more | `LoadingScreen` while waiting. The solo timer never waits for the API. |
 | Neon database suspended after 5 minutes idle | First query is slower | Connection timeout and one retry |
-| User goes offline | Solo timer keeps working | PWA cache. Unsaved sessions are kept in localStorage and sent when back online **(proposed)**. |
+| User goes offline | Solo timer keeps working; new sessions are marked "Not synced" | PWA cache. Unsaved sessions wait in a per-user outbox in localStorage and are sent when the app opens, after each session, and on the browser's `online` event. |
+| The app is closed mid-session | The countdown carries on when it opens again | The timer is saved as its end time; a session that ended meanwhile is recorded at its real end. |
 | WebSocket drops, including API Gateway's 2 hour connection limit and 10 minute idle timeout | Brief "Reconnecting…" | Pings every 5 minutes. Automatic reconnect with backoff and a new ticket. Room state is read back from the database. |
 | A stale connection id stays in the database | Nothing | Sending to it fails with "gone", and the room Lambda deletes it |
 | Device clocks differ | Nothing | Clock offset correction with `serverNow` |
@@ -1083,6 +1107,13 @@ free" offers in the table above apply to this account is checked in phase 4.
 | Room timer state lives in the database | Lambda keeps nothing between messages, and a reconnecting member gets the right time. |
 | Server sends `serverNow` with every state | Corrects for different device clocks, so both members see the same countdown. |
 | Guests are normal users with an expiry | One code path for both, and cleanup is a single delete. |
+| Logging in is optional; without it, history stays on the device | The timer is useful at once, with nothing to sign up for. An account adds history on every device and stats. |
+| Unsaved sessions wait in a per-user outbox in localStorage | Optimistic UI: a finished session shows at once, even offline. Idempotent saves make every retry safe. One outbox per user, so after a logout nothing is sent to the next person's account. |
+| A session the server refuses (400, 403, 409) is dropped from the outbox | Retrying can never succeed, and keeping it would block everything behind it (a poison message). Offline, 401, 408, 429, and 5xx are retried. |
+| After login, the app asks before adding this device's sessions to the account | A shared phone or laptop may hold someone else's sessions. The import moves them into the outbox first and off the device only after, so an interrupted import can run again without saving anything twice. |
+| The timer is saved on every change and restored when the app opens | Saved as `endsAt`, a running timer needs no catch-up. Only changes are saved, not every tick. |
+| A session that ended while the app was closed counts | Closing and reopening should end the same way as keeping the tab open. It is recorded at its real end time, once the app knows whose history it goes into. |
+| Duo rooms are joined by code, with no login (2026-12-07) | Login (where history is kept) and real-time sync are separate concerns. Two people can start at once, visitors can try it with two tabs, and the room holds no one's data. The code is the key, so it is long, short-lived, and rate limited. |
 
 ## 19. Open decisions and risks
 
@@ -1090,14 +1121,13 @@ free" offers in the table above apply to this account is checked in phase 4.
 
 | Topic | Options | Leaning | Decide in |
 |---|---|---|---|
-| ORM and migrations | Prisma or Drizzle | — | Phase 3 |
-| Page routing | React Router or a simpler hand-written router | React Router | Phase 3 |
+| Page routing | React Router or a simpler hand-written router | React Router, for invite links | Phase 5 (phase 3 used dialogs instead) |
 | Running Express on Lambda | Lambda Web Adapter with a container image, or Lambda Web Functions (new in 2026-10, no adapter) | **Web Adapter**: keeps Docker in the project, and Web Functions did not launch in London | Phase 4 |
 | Lambda memory | 256 MB to 1 GB | 512 MB, then tune using cold start times | Phase 4 |
 | Rate limit counters | PostgreSQL, or a cap on Lambda concurrency only | PostgreSQL | Phase 4 |
 | Guest cleanup trigger | GitHub Actions schedule or Amazon EventBridge Scheduler | GitHub Actions (no extra AWS setup) | Phase 4 |
 | Infrastructure setup | AWS console, AWS CLI scripts, or Terraform | Console and CLI in phase 4, Terraform in phase 6 | Phase 4 |
-| Offline session sync | Queue in localStorage and retry, or skip offline saves | Queue and retry | Phase 3 |
+| Guest trial | Keep, cut down to demo stats, or drop | Decide after phase 4's deploy, since duo mode no longer needs it | Phase 4 |
 
 ### Risks
 
@@ -1116,10 +1146,10 @@ free" offers in the table above apply to this account is checked in phase 4.
 |---|---|---|
 | 1 | Solo timer, panda scene, sound, task names, localStorage, deploy to Vercel | 2026-11-27 |
 | 2 | PWA: install, offline, update prompt, "time is up" card | 2026-11-28 (done 2026-11-30) |
-| 3 | Monorepo, Express API, PostgreSQL, accounts, stats | 2026-12-01 |
-| 4 | Docker, AWS Lambda, ECR, CI/CD, guest trial, rate limiting | 2026-12-03 |
-| 5 | Duo mode with API Gateway WebSocket | 2026-12-05 |
-| 6 | Friends, shared goals, Playwright, Terraform, Sentry | After 2026-12-05 |
+| 3 | Monorepo, Express API, PostgreSQL, accounts, stats, offline sync, timer restore | 2026-12-01 (done 2026-12-07) |
+| 4 | Docker, AWS Lambda, ECR, CI/CD, rate limiting, guest trial (may be cut down) | Next |
+| 5 | Duo mode with API Gateway WebSocket, joined by room code | After phase 4 |
+| 6 | Friends, shared goals, Playwright, Terraform, Sentry | After phase 5 |
 
 ## 21. References
 
