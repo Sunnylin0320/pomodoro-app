@@ -1,9 +1,11 @@
-import { useState } from 'react'
 import type { UseAuth } from '../auth/useAuth'
 import { AccountDialog, type AccountMode } from './AccountDialog'
 
 type AccountButtonProps = {
   auth: UseAuth
+  /** The open dialog, or null. Held by the app, so other parts of the page can open it too. */
+  dialog: AccountMode | null
+  onDialogChange: (dialog: AccountMode | null) => void
 }
 
 const LINK =
@@ -14,8 +16,7 @@ const LINK =
  * when someone is. Hidden while loading, and on a site with no API, so the
  * app looks exactly as before until accounts can work.
  */
-export function AccountButton({ auth }: AccountButtonProps) {
-  const [dialog, setDialog] = useState<AccountMode | null>(null)
+export function AccountButton({ auth, dialog, onDialogChange }: AccountButtonProps) {
   const { state } = auth
 
   if (state.status !== 'ready') return null
@@ -30,7 +31,7 @@ export function AccountButton({ auth }: AccountButtonProps) {
           </button>
         </>
       ) : (
-        <button type="button" onClick={() => setDialog('login')} className={`${LINK} text-emerald-700 hover:bg-white/70`}>
+        <button type="button" onClick={() => onDialogChange('login')} className={`${LINK} text-emerald-700 hover:bg-white/70`}>
           Log in
         </button>
       )}
@@ -40,7 +41,7 @@ export function AccountButton({ auth }: AccountButtonProps) {
           initialMode={dialog}
           onLogIn={auth.logIn}
           onSignUp={auth.signUp}
-          onClose={() => setDialog(null)}
+          onClose={() => onDialogChange(null)}
         />
       )}
     </div>

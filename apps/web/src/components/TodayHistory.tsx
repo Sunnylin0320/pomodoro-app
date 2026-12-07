@@ -5,11 +5,13 @@ type TodayHistoryProps = {
   sessions: Session[]
   /** Sessions not saved on the server yet. */
   pendingIds: ReadonlySet<string>
+  /** Given when nobody is logged in but accounts work: offers to log in to keep the sessions. */
+  onLogIn?: () => void
 }
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' })
 
-export function TodayHistory({ sessions, pendingIds }: TodayHistoryProps) {
+export function TodayHistory({ sessions, pendingIds, onLogIn }: TodayHistoryProps) {
   const count = sessions.length
   const summary = `${count} ${count === 1 ? 'session' : 'sessions'} · ${formatDuration(getTotalMs(sessions))}`
   // Newest first. Copy before reversing, because reverse() changes the array in place.
@@ -48,6 +50,20 @@ export function TodayHistory({ sessions, pendingIds }: TodayHistoryProps) {
             </li>
           ))}
         </ol>
+      )}
+
+      {onLogIn && count > 0 && (
+        <p className="mt-2 text-center text-sm text-slate-500">
+          Saved on this device only.{' '}
+          <button
+            type="button"
+            onClick={onLogIn}
+            className="rounded font-medium text-emerald-700 hover:underline focus-visible:outline-2 focus-visible:outline-emerald-700"
+          >
+            Log in
+          </button>{' '}
+          to keep them.
+        </p>
       )}
     </section>
   )

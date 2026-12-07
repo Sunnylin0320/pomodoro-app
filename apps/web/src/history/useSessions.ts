@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { fromFocusSession, toCreateRequest } from './convert'
 import { type FocusSessionsApi, focusSessionsApi } from './focusSessionsApi'
 import { addSession, createSession, mergeSessions, type Session, startOfDay } from './history'
-import { addToOutbox, loadOutbox, sendOutbox } from './outbox'
+import { addAllToOutbox, addToOutbox, loadOutbox, sendOutbox } from './outbox'
 import { loadSessions, saveSessions } from './storage'
 
 export type UseSessions = {
@@ -11,6 +11,10 @@ export type UseSessions = {
   pendingIds: ReadonlySet<string>
   /** Record a finished focus session. `endedAt` defaults to now. */
   addFocusSession: (task: string, durationMs: number, endedAt?: number) => void
+  /** Sessions saved on this device while nobody was logged in. Only counted while someone is. */
+  deviceSessionCount: number
+  /** Moves this device's sessions into the logged-in user's account. */
+  importDeviceSessions: () => void
 }
 
 /**
@@ -130,13 +134,32 @@ export function useSessions(owner: HistoryOwner, api: FocusSessionsApi = focusSe
     void send(userId)
   }
 
-  if (owner === null) return { sessions: localSessions, pendingIds: NO_IDS, addFocusSession }
+  function importDeviceSessions() {
+    if (!owner) return
+    const userId = owner
+    // Into the outbox, which already knows how to send, retry, and never save one twice.
+    // If that cannot be stored, keep them on the device rather than lose them.
+    if (!addAllToOutbox(userId, localSessions)) return
+    // Only now take them off the device. If the app closed in between, they would be in
+    // both places, and importing again adds nothing: the outbox and the server skip known ids.
+    setLocalSessions([])
+    const pending = loadOutbox(userId)
+    setAccount((current) => (current?.userId === userId ? { ...current, pending } : current))
+    void send(userId)
+  }
+
+  const actions = { addFocusSession, importDeviceSessions }
+
+  if (owner === null) return { sessions: localSessions, pendingIds: NO_IDS, deviceSessionCount: 0, ...actions }
   // Not known yet: show nothing rather than this device's history, which may not be theirs.
-  if (owner === undefined || account?.userId !== owner) return { sessions: [], pendingIds: NO_IDS, addFocusSession }
+  if (owner === undefined || account?.userId !== owner) {
+    return { sessions: [], pendingIds: NO_IDS, deviceSessionCount: 0, ...actions }
+  }
 
   return {
     sessions: mergeSessions(account.saved, account.pending),
     pendingIds: new Set(account.pending.map((session) => session.id)),
-    addFocusSession,
+    deviceSessionCount: localSessions.length,
+    ...actions,
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
 import type { Session } from './history'
-import { addToOutbox, isWorthRetrying, loadOutbox, sendOutbox } from './outbox'
+import { addAllToOutbox, addToOutbox, isWorthRetrying, loadOutbox, sendOutbox } from './outbox'
 import type { KeyValueStore } from './storage'
 
 /** An in-memory stand-in for localStorage. */
@@ -32,6 +32,24 @@ describe('the outbox', () => {
 
     expect(loadOutbox('sunny', store)).toEqual([session('a')])
     expect(loadOutbox('someone-else', store)).toEqual([])
+  })
+})
+
+describe('addAllToOutbox', () => {
+  it('adds several sessions after the ones already waiting', () => {
+    const store = fakeStore()
+    addToOutbox('sunny', session('a'), store)
+
+    expect(addAllToOutbox('sunny', [session('b'), session('c')], store)).toBe(true)
+    expect(loadOutbox('sunny', store).map((s) => s.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('does not add a session twice, so importing again is harmless', () => {
+    const store = fakeStore()
+    addAllToOutbox('sunny', [session('a'), session('b')], store)
+    addAllToOutbox('sunny', [session('a'), session('b')], store)
+
+    expect(loadOutbox('sunny', store).map((s) => s.id)).toEqual(['a', 'b'])
   })
 })
 

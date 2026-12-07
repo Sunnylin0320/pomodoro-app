@@ -26,6 +26,18 @@ export function addToOutbox(userId: string, session: Session, store: KeyValueSto
   return saveSessions([...loadOutbox(userId, store), session], store, outboxKey(userId))
 }
 
+/**
+ * Adds several sessions at once, for example this device's history when its
+ * owner logs in. A session already waiting is not added twice. Returns false
+ * if it could not be stored.
+ */
+export function addAllToOutbox(userId: string, sessions: readonly Session[], store: KeyValueStore = localStorage): boolean {
+  const waiting = loadOutbox(userId, store)
+  const waitingIds = new Set(waiting.map((session) => session.id))
+  const added = sessions.filter((session) => !waitingIds.has(session.id))
+  return saveSessions([...waiting, ...added], store, outboxKey(userId))
+}
+
 function removeFromOutbox(userId: string, id: string, store: KeyValueStore) {
   const left = loadOutbox(userId, store).filter((session) => session.id !== id)
   saveSessions(left, store, outboxKey(userId))

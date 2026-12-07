@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { AccountButton } from './components/AccountButton'
+import type { AccountMode } from './components/AccountDialog'
 import { FinishCard } from './components/FinishCard'
+import { ImportPrompt } from './components/ImportPrompt'
 import { StatsPanel } from './components/StatsPanel'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
@@ -27,9 +29,13 @@ function App() {
   }, [task])
 
   const auth = useAuth()
+  // Which account dialog is open, if any. Here, so both the account corner and the hint under Today can open it.
+  const [accountDialog, setAccountDialog] = useState<AccountMode | null>(null)
   // While the app is still asking who is logged in, the owner is not known yet (undefined).
   const owner = auth.state.status === 'loading' ? undefined : auth.state.status === 'ready' ? (auth.state.user?.id ?? null) : null
-  const { sessions, pendingIds, addFocusSession } = useSessions(owner)
+  const { sessions, pendingIds, addFocusSession, deviceSessionCount, importDeviceSessions } = useSessions(owner)
+  // "Not now" hides the offer until the app opens again.
+  const [importDismissed, setImportDismissed] = useState(false)
   // Goes up each time a session reaches the server, so the stats ask again.
   const savedCount = sessions.length - pendingIds.size
   // The session that just ended, shown on the "time is up" card until the user moves on.
@@ -86,7 +92,7 @@ function App() {
 
   return (
     <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 py-10">
-      <AccountButton auth={auth} />
+      <AccountButton auth={auth} dialog={accountDialog} onDialogChange={setAccountDialog} />
 
       <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
         <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} />
@@ -113,7 +119,16 @@ function App() {
         onSkip={timer.skip}
       />
 
-      <TodayHistory sessions={getTodaySessions(sessions, timer.now)} pendingIds={pendingIds} />
+      {deviceSessionCount > 0 && !importDismissed && (
+        <ImportPrompt count={deviceSessionCount} onImport={importDeviceSessions} onDismiss={() => setImportDismissed(true)} />
+      )}
+
+      <TodayHistory
+        sessions={getTodaySessions(sessions, timer.now)}
+        pendingIds={pendingIds}
+        // Only when logging in is possible and nobody is: the sessions then live on this device only.
+        onLogIn={auth.state.status === 'ready' && !auth.state.user ? () => setAccountDialog('login') : undefined}
+      />
 
       {/* key: a different user gets a fresh panel, with none of the previous user's numbers. */}
       {owner && <StatsPanel key={owner} refreshKey={savedCount} />}
