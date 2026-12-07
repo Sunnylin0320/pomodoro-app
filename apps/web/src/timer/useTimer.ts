@@ -11,11 +11,14 @@ import {
   type Status,
   type TimerState,
 } from '@pomodoro/shared'
+import { saveTimer } from './timerStorage'
 
 /** How often the screen refreshes while the timer runs. */
 const TICK_MS = 250
 
 export type UseTimerOptions = {
+  /** Where to start, for example a timer restored from the last visit. Read on the first render only. */
+  initial?: TimerState
   /** Called once when a running timer reaches zero, with the mode that just finished. */
   onFinish?: (finishedMode: Mode) => void
 }
@@ -43,9 +46,14 @@ export type UseTimer = {
  *   repeating timers in background tabs much more than one-off ones, so this
  *   keeps the end of a session on time even when the tab is hidden.
  */
-export function useTimer({ onFinish }: UseTimerOptions = {}): UseTimer {
-  const [timer, setTimer] = useState<TimerState>(() => createTimer('focus'))
+export function useTimer({ initial, onFinish }: UseTimerOptions = {}): UseTimer {
+  const [timer, setTimer] = useState<TimerState>(() => initial ?? createTimer('focus'))
   const [now, setNow] = useState(() => Date.now())
+
+  // Keep every change in localStorage, so the timer survives a reload or a closed tab.
+  useEffect(() => {
+    saveTimer(timer)
+  }, [timer])
 
   // Always holds the latest onFinish, without restarting the timeout when it changes.
   const onFinishRef = useRef(onFinish)

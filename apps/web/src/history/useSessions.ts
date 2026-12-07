@@ -9,8 +9,8 @@ export type UseSessions = {
   sessions: Session[]
   /** Sessions that are shown but not saved on the server yet. */
   pendingIds: ReadonlySet<string>
-  /** Record a finished focus session. */
-  addFocusSession: (task: string, durationMs: number) => void
+  /** Record a finished focus session. `endedAt` defaults to now. */
+  addFocusSession: (task: string, durationMs: number, endedAt?: number) => void
 }
 
 /**
@@ -33,8 +33,10 @@ export function useSessions(owner: HistoryOwner, api: FocusSessionsApi = focusSe
   // The function form reads localStorage only once, on the first render.
   const [localSessions, setLocalSessions] = useState<Session[]>(() => loadSessions())
   const [account, setAccount] = useState<AccountHistory | null>(null)
-  // A ref, not state: changing it must not re-render, and every call must see the latest value.
+  // Refs, not state: changing them must not re-render, and every call must see the latest value.
   const sending = useRef(false)
+  /** A user whose outbox was asked to be sent while a run was in progress. */
+  const queued = useRef<string | null>(null)
 
   useEffect(() => {
     saveSessions(localSessions)
@@ -43,17 +45,28 @@ export function useSessions(owner: HistoryOwner, api: FocusSessionsApi = focusSe
   /** Sends what waits in the user's outbox, then shows the result. */
   const send = useCallback(
     async (userId: string) => {
-      // One at a time. A session added meanwhile is picked up by the run in progress.
-      if (sending.current) return
+      // One run at a time. Asked again meanwhile: remember it, and run once more after this one,
+      // because the run in progress may already have read the outbox.
+      if (sending.current) {
+        queued.current = userId
+        return
+      }
       sending.current = true
+      let next: string | null = userId
       try {
-        const { sent, pending } = await sendOutbox(userId, async (session) =>
-          fromFocusSession(await api.save(toCreateRequest(session))),
-        )
-        setAccount((current) =>
-          // Ignore the answer if someone else has logged in since.
-          current?.userId === userId ? { userId, saved: mergeSessions(current.saved, sent), pending } : current,
-        )
+        while (next) {
+          const id: string = next
+          queued.current = null
+          const { sent } = await sendOutbox(id, async (session) => fromFocusSession(await api.save(toCreateRequest(session))))
+          // Read the outbox now, not the list sendOutbox ended with: while it was being awaited,
+          // a session may have been added, and that list would hide it.
+          const pending = loadOutbox(id)
+          setAccount((current) =>
+            // Ignore the answer if someone else has logged in since.
+            current?.userId === id ? { userId: id, saved: mergeSessions(current.saved, sent), pending } : current,
+          )
+          next = queued.current
+        }
       } finally {
         sending.current = false
       }
@@ -99,10 +112,10 @@ export function useSessions(owner: HistoryOwner, api: FocusSessionsApi = focusSe
     }
   }, [owner, api, send])
 
-  function addFocusSession(task: string, durationMs: number) {
+  function addFocusSession(task: string, durationMs: number, endedAt = Date.now()) {
     // Create the id and timestamp here, not inside the updater, so the updater stays pure.
     // The id comes from the browser, so sending the session twice saves it once.
-    const session = createSession(crypto.randomUUID(), task, Date.now(), durationMs)
+    const session = createSession(crypto.randomUUID(), task, endedAt, durationMs)
 
     if (!owner) {
       setLocalSessions((current) => addSession(current, session))

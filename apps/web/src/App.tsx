@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AccountButton } from './components/AccountButton'
 import { FinishCard } from './components/FinishCard'
 import { StatsPanel } from './components/StatsPanel'
@@ -14,11 +14,18 @@ import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
 import { playChime, unlockAudio } from './sound/chime'
 import { getDocumentTitle } from './timer/title'
+import { loadTask, loadTimer, restoreTimer, saveTask } from './timer/timerStorage'
 import { DURATIONS_MS, type Mode } from '@pomodoro/shared'
 import { useTimer } from './timer/useTimer'
 
 function App() {
-  const [task, setTask] = useState('')
+  // Where the last visit left off. Read once, when the app opens.
+  const [restored] = useState(() => restoreTimer(loadTimer(), Date.now()))
+  const [task, setTask] = useState(loadTask)
+  useEffect(() => {
+    saveTask(task)
+  }, [task])
+
   const auth = useAuth()
   // While the app is still asking who is logged in, the owner is not known yet (undefined).
   const owner = auth.state.status === 'loading' ? undefined : auth.state.status === 'ready' ? (auth.state.user?.id ?? null) : null
@@ -26,7 +33,21 @@ function App() {
   // Goes up each time a session reaches the server, so the stats ask again.
   const savedCount = sessions.length - pendingIds.size
   // The session that just ended, shown on the "time is up" card until the user moves on.
-  const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(null)
+  // A session that ran out while the app was closed gets its card too, just without the chime:
+  // browsers only play sound after a click.
+  const [finished, setFinished] = useState<{ mode: Mode; task: string } | null>(() =>
+    restored.finished ? { mode: restored.finished.mode, task } : null,
+  )
+
+  // ...and is recorded at its real end time, once the app knows whose history it goes into.
+  // The ref makes sure that happens once, even though this effect runs again.
+  const awayRecorded = useRef(false)
+  useEffect(() => {
+    const away = restored.finished
+    if (!away || away.mode !== 'focus' || owner === undefined || awayRecorded.current) return
+    awayRecorded.current = true
+    addFocusSession(task, DURATIONS_MS.focus, away.endedAt)
+  }, [restored, owner, task, addFocusSession])
 
   function handleFinish(finishedMode: Mode) {
     playChime(finishedMode)
@@ -35,7 +56,7 @@ function App() {
     if (finishedMode === 'focus') addFocusSession(task, DURATIONS_MS.focus)
   }
 
-  const timer = useTimer({ onFinish: handleFinish })
+  const timer = useTimer({ initial: restored.timer, onFinish: handleFinish })
 
   // Show the countdown in the browser tab. Only touches the page when the text changes.
   const title = getDocumentTitle(timer.mode, timer.status, timer.remainingMs)
