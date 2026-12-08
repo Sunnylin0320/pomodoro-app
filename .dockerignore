@@ -1,0 +1,15 @@
+# What `docker build` may see. Everything is left out, then only what the API
+# image needs is let back in. A new file is therefore never sent to Docker by
+# accident: not .env files with secrets, not node_modules, not .git.
+*
+
+!package.json
+!package-lock.json
+!apps/api/package.json
+!apps/api/src
+!packages/shared/package.json
+!packages/shared/src
+
+# Tests are not needed to run the API.
+**/*.test.ts
+apps/api/src/test

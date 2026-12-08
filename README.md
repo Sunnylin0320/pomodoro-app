@@ -66,6 +66,7 @@ when the API is deployed to AWS.
 | Express 5 + Drizzle ORM | The API, and type-safe SQL against PostgreSQL on Neon |
 | Zod | One set of validation rules: the API checks requests and the web app checks forms with the same schemas |
 | PGlite | PostgreSQL compiled to WebAssembly, so API tests run against a real database with no server |
+| Docker + Lambda Web Adapter | One container image for the API; the adapter lets the plain Express server run on AWS Lambda |
 | vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
 
@@ -182,6 +183,20 @@ login cookie just works.
 
 In development, a "Scene preview" panel lets you move through every scene
 without waiting for the timer.
+
+### The API in Docker
+
+The API also builds into a container image, the one AWS Lambda runs. Build it
+from the repository root, since it needs `packages/shared` too:
+
+```bash
+docker build -f apps/api/Dockerfile -t pomodoro-api .
+docker run --rm -p 8080:8080 --env-file apps/api/.env -e PORT=8080 pomodoro-api
+```
+
+Then open http://localhost:8080/api/health. The image runs with
+`NODE_ENV=production`, so the login cookie is `Secure` and logging in needs
+HTTPS; use `npm run dev:api` to try accounts locally.
 
 ## Project structure
 
