@@ -78,3 +78,17 @@ export const userSessions = pgTable(
   // "Log out everywhere" deletes all of one user's sessions.
   (t) => [index('user_sessions_user_idx').on(t.userId)],
 )
+
+/**
+ * Rate limit counters: how many times something happened in the current time
+ * window. In the database, not in memory, because AWS Lambda runs several
+ * copies of the API at once and starts new ones at any time; a counter in
+ * memory would be split between them and reset by each fresh start.
+ */
+export const rateLimits = pgTable('rate_limits', {
+  /** What is counted, for example "login-email:sunny@example.com". */
+  key: text().primaryKey(),
+  /** When the current window began. The count starts again once it is over. */
+  windowStart: timestamptz().notNull(),
+  count: integer().notNull(),
+})

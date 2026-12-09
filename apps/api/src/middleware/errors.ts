@@ -22,6 +22,7 @@ export const notFound: RequestHandler = (_req, res) => {
 export const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
   // Errors our own code threw on purpose already know their answer.
   if (error instanceof HttpError) {
+    if (error.retryAfterSeconds !== undefined) res.set('Retry-After', String(error.retryAfterSeconds))
     res.status(error.status).json(errorBody(error.code, error.message))
     return
   }

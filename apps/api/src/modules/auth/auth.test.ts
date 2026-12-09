@@ -149,3 +149,54 @@ describe('GET /api/auth/me', () => {
     expect(response.status).toBe(401)
   })
 })
+
+describe('rate limits', () => {
+  it('stops an 11th login attempt for one email within 15 minutes, even with the right password', async () => {
+    await browser().post('/api/auth/signup', sunny)
+    for (let i = 0; i < 10; i++) {
+      const attempt = await browser().post('/api/auth/login', { email: sunny.email, password: 'wrong guess' })
+      expect(attempt.status).toBe(401)
+    }
+
+    const response = await browser().post('/api/auth/login', { email: sunny.email, password: sunny.password })
+
+    expect(response.status).toBe(429)
+    expect(response.body.error.code).toBe('TOO_MANY_REQUESTS')
+    expect(Number(response.headers['retry-after'])).toBeGreaterThan(0)
+    expect(response.headers['set-cookie']).toBeUndefined()
+  })
+
+  it('counts an email the same whatever its case or spaces', async () => {
+    for (let i = 0; i < 10; i++) {
+      await browser().post('/api/auth/login', { email: ' SUNNY@example.com ', password: 'wrong guess' })
+    }
+
+    const response = await browser().post('/api/auth/login', { email: sunny.email, password: 'wrong guess' })
+
+    expect(response.status).toBe(429)
+  })
+
+  it('does not stop logins to other accounts', async () => {
+    for (let i = 0; i < 11; i++) {
+      await browser().post('/api/auth/login', { email: 'someone@example.com', password: 'wrong guess' })
+    }
+    await browser().post('/api/auth/signup', sunny)
+
+    const response = await browser().post('/api/auth/login', { email: sunny.email, password: sunny.password })
+
+    expect(response.status).toBe(200)
+  })
+
+  it('stops a 6th sign-up from one IP address within an hour', async () => {
+    for (let i = 0; i < 5; i++) {
+      const signup = await browser().post('/api/auth/signup', { ...sunny, email: `person${i}@example.com` })
+      expect(signup.status).toBe(201)
+    }
+
+    const response = await browser().post('/api/auth/signup', { ...sunny, email: 'person5@example.com' })
+
+    expect(response.status).toBe(429)
+    const [stored] = await db.select().from(users).where(eq(users.email, 'person5@example.com'))
+    expect(stored).toBeUndefined()
+  })
+})
