@@ -198,6 +198,16 @@ Then open http://localhost:8080/api/health. The image runs with
 `NODE_ENV=production`, so the login cookie is `Secure` and logging in needs
 HTTPS; use `npm run dev:api` to try accounts locally.
 
+### Deploying
+
+- **Web app:** Vercel deploys every push to `main`.
+- **API:** a push to `main` that changes the API runs
+  [`deploy-api.yml`](.github/workflows/deploy-api.yml). It tests the API, builds
+  the arm64 image, pushes it to Amazon ECR tagged with the commit, points the
+  Lambda function at it, and checks `/api/health`. GitHub holds no AWS keys:
+  the workflow signs in to AWS with GitHub's OIDC token, as a role that may
+  only push this image and update this function.
+
 ## Project structure
 
 A monorepo with npm workspaces, so the web app and the API share the timer

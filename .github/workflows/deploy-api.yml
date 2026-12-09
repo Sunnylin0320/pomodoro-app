@@ -1,0 +1,128 @@
+# Deploys the API to AWS Lambda when a push to main changes it.
+#
+# No AWS keys are stored in GitHub. The deploy job asks GitHub for a
+# short-lived OIDC token, which proves "this is the main branch of this
+# repository", and trades it with AWS for temporary credentials of one IAM
+# role. That role can only push to the pomodoro-api ECR repository and update
+# the pomodoro-api function. It cannot read the database password in
+# Parameter Store: the function reads that itself, with its own role.
+name: Deploy API
+
+on:
+  push:
+    branches: [main]
+    # Only changes that end up in the API image. A web-only change deploys nothing.
+    paths:
+      - apps/api/**
+      - packages/shared/**
+      - package.json
+      - package-lock.json
+      - .dockerignore
+      - .github/workflows/deploy-api.yml
+  # Adds a "Run workflow" button on the Actions tab, to deploy again by hand.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time. A newer push waits for the one in progress, which is
+# never cut off halfway.
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-west-2
+  REPOSITORY: pomodoro-api
+  FUNCTION: pomodoro-api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Test the API and the shared package
+        run: npm run test:run -- apps/api packages/shared
+
+  deploy:
+    # Nothing is deployed unless the tests pass.
+    needs: test
+    # Arm64, like the Lambda function, so the image builds natively.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Lets this job ask GitHub for an OIDC token. It gives no access to the repository.
+      id-token: write
+
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Get temporary AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          # A repository variable, not a secret: a role's name opens nothing by
+          # itself. It keeps the AWS account ID out of this public file.
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log Docker in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the image
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          tag="${GITHUB_SHA::7}"
+          image="$REGISTRY/$REPOSITORY:$tag"
+          echo "uri=$image" >> "$GITHUB_OUTPUT"
+
+          # Tags in this repository can never be overwritten, so running the
+          # workflow again for the same commit reuses the image it already pushed.
+          if aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$tag" > /dev/null 2>&1; then
+            echo "$image is already in ECR."
+            exit 0
+          fi
+
+          # Lambda takes a single-architecture image only, so leave out the
+          # attestation manifests that Docker adds by default.
+          docker build --platform linux/arm64 --provenance=false --sbom=false \
+            -f apps/api/Dockerfile -t "$image" .
+          docker push "$image"
+
+      - name: Update the Lambda function
+        env:
+          IMAGE: ${{ steps.image.outputs.uri }}
+        run: |
+          aws lambda update-function-code --function-name "$FUNCTION" --image-uri "$IMAGE" \
+            --query LastUpdateStatus --output text
+          # Returns once the new image is live, and fails if the update failed.
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION"
+
+      - name: Check that the new version answers
+        run: |
+          url=$(aws lambda get-function-url-config --function-name "$FUNCTION" --query FunctionUrl --output text)
+          # The first request starts a fresh copy of the function, so allow for a slow start.
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 30 "${url}api/health"
