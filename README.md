@@ -67,6 +67,8 @@ and the API share one origin and the login cookie is a first-party cookie.
 | Zod | One set of validation rules: the API checks requests and the web app checks forms with the same schemas |
 | PGlite | PostgreSQL compiled to WebAssembly, so API tests run against a real database with no server |
 | Docker + Lambda Web Adapter | One container image for the API; the adapter lets the plain Express server run on AWS Lambda |
+| AWS: Lambda, ECR, Parameter Store, Budgets | The API in London, scaling to zero; a few cents a month |
+| GitHub Actions + OIDC | Tests, builds, and deploys the API with no AWS key stored in GitHub |
 | vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
 
@@ -141,6 +143,25 @@ would reset a running timer. Testing this turned up a subtle bug: the plugin
 only reloads the page for updates it finds in the first minute, so the hourly
 update check never reloaded anything. The app now reloads on the browser's
 standard `controllerchange` event instead.
+
+**No AWS keys anywhere.** People sign in with an IAM user and MFA, and the AWS
+CLI uses `aws login`, which keeps short-lived credentials. GitHub Actions trades
+its OIDC token for a role that trusts only this repository's `main` branch and
+may only push the API image and update the API function. The database password
+lives in Parameter Store; Lambda gets only the parameter's name and reads the
+value itself at start-up, so it never appears in the Lambda settings or in CI.
+
+**Rate limits that work on Lambda.** Lambda runs several copies of the API and
+restarts them at any time, so counters in memory would be split and reset. The
+counters are in PostgreSQL instead: one `INSERT … ON CONFLICT DO UPDATE` counts
+an attempt atomically. Logins are counted per email, not per IP, because the
+Lambda URL is public and a request sent to it directly can fake its IP address.
+
+**Lambda needs a single-architecture image.** Docker adds attestation manifests
+by default, which turn the image into a multi-architecture index, which Lambda
+does not support, so the build turns them off. Images are tagged with the commit, and
+ECR refuses to overwrite a tag, so rolling back is pointing Lambda at an older
+tag.
 
 **No system notifications, on purpose.** I built system notifications, then
 removed them. The chime already covers "time is up", a permission prompt adds
@@ -249,5 +270,5 @@ step. Tests sit next to the code they test (`*.test.ts`).
 - [x] **Phase 1:** solo timer, panda scene, sound, task names, history, deploy to Vercel
 - [x] **Phase 2:** installable PWA: works offline, update prompt, "time is up" card
 - [x] **Phase 3:** Express API, PostgreSQL (Neon), optional accounts, offline sync, stats, timer that survives a reload
-- [ ] **Phase 4:** Docker, AWS Lambda, deploy from GitHub Actions
-- [ ] **Phase 5:** duo mode: join with a room code, no account needed; two pandas, one shared timer over API Gateway WebSocket
+- [x] **Phase 4:** Docker, AWS Lambda, secrets in Parameter Store, deploy from GitHub Actions with OIDC, rate limiting
+- [ ] **Phase 5:** duo mode: join with a 6-digit room code, no account needed; two pandas, one shared timer over API Gateway WebSocket

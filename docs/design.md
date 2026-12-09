@@ -68,7 +68,8 @@ at a glance, whether the other person is focusing or resting.
 - A delightful solo Pomodoro timer, built around the panda day and night scene.
 - Accounts, history, and stats.
 - A duo mode where two people share one synced timer.
-- One-click guest trial for portfolio visitors.
+- ~~One-click guest trial for portfolio visitors.~~ Dropped (2026-12-09): the
+  timer and duo mode need no account, and stats take a 30-second sign-up.
 - Running cost of $0 per month, a few dollars at most.
 - A codebase that shows good engineering practice: tests, CI/CD, and documented design decisions.
 
@@ -135,17 +136,20 @@ at a glance, whether the other person is focusing or resting.
 | FR-34 | Saving works offline: a finished session shows at once and is sent when the connection comes back. |
 | FR-35 | After logging in, the app offers to add the sessions this device saved before. It asks, because a shared device may hold someone else's sessions. |
 
-### Guest trial (phase 4, may be cut down)
+### Guest trial (dropped 2026-12-09)
 
-Duo mode no longer needs an account (2026-12-07), so a visitor can try it with
-two tabs and no guest account. The guest trial is now only for trying stats
-with demo data, and may be cut down or dropped in phase 4.
+Everything works without an account: the solo timer keeps its history on the
+device, and duo mode is joined by code (2026-12-07). The guest trial was left
+with one use, trying stats on demo data, which a 30-second sign-up also gives.
+The time went to duo mode instead. The `is_guest` and `expires_at` columns
+stay in the `users` table, unused, rather than spend a migration on removing
+them.
 
 | ID | Requirement |
 |---|---|
-| FR-19 | A visitor can try the app with one click, without signing up. |
-| FR-20 | A guest account comes with demo data. |
-| FR-21 | Guest accounts and their data are deleted automatically after 3 days. |
+| FR-19 | ~~A visitor can try the app with one click, without signing up.~~ Dropped: the app already works without signing up. |
+| FR-20 | ~~A guest account comes with demo data.~~ Dropped. |
+| FR-21 | ~~Guest accounts and their data are deleted automatically after 3 days.~~ Dropped. |
 | FR-22 | ~~Guests see a hint: open a second tab to try duo mode.~~ Anyone can: duo mode needs no account. |
 | FR-23 | ~~Guests cannot invite or join real accounts.~~ Dropped: rooms are joined by code, not by account. |
 
@@ -184,8 +188,8 @@ with demo data, and may be cut down or dropped in phase 4.
 | Security | No secrets in the repository. Configuration comes from environment variables and AWS Systems Manager Parameter Store. An `.env.example` documents them. |
 | Security | Passwords are hashed with Argon2id. Auth tokens are not readable by JavaScript. |
 | Security | Every query is scoped to the current user. Room state is visible to room members only. |
-| Security | Public endpoints are rate limited, with stricter limits on login, sign-up, and guest creation. |
-| Privacy | Guest data is deleted after 3 days. Only the data the app needs is stored. |
+| Security | Public endpoints are rate limited, with stricter limits on login, sign-up, and joining a room. |
+| Privacy | Only the data the app needs is stored. Without an account, nothing leaves the device except a room's shared timer. |
 | Accessibility | All controls work with a keyboard and have labels. Animations respect `prefers-reduced-motion`. Text meets WCAG AA contrast. |
 | Responsiveness | The layout works from a 360 px wide phone up to a desktop. |
 | Maintainability | Business logic is pure and unit tested. CI runs lint, type checks, and tests on every push. |
@@ -200,7 +204,7 @@ architecture does not need caches, queues, or a server that runs all the time.
 | Who | Estimate |
 |---|---|
 | Owners | 2 daily users |
-| Portfolio visitors | Up to about 50 a day at peak, most of them as guests |
+| Portfolio visitors | Up to about 50 a day at peak, most of them without an account |
 
 ### Requests
 
@@ -229,7 +233,7 @@ socket does not keep a server busy (see [Cost](#17-cost)).
 |---|---|
 | Focus sessions per year | 2 users × 12 a day × 365 ≈ 9,000 rows |
 | Row size | About 200 bytes |
-| Storage after one year | Well under 10 MB, plus small guest data that is deleted after 3 days |
+| Storage after one year | Well under 10 MB |
 | Active compute | A few hours a day. Neon suspends the database after 5 minutes of inactivity. |
 
 ### Frontend traffic
@@ -276,13 +280,15 @@ second fit easily in Lambda, and nothing needs to run between requests.
 | 4 | AWS Lambda + Lambda Web Adapter | Run the Express container per request, with no server to manage |
 | 4 | Lambda function URL | The backend's HTTPS endpoint, with no API gateway in front |
 | 4 | Amazon ECR | Store backend container images |
-| 4 | AWS Systems Manager Parameter Store | Store the database URL and signing keys |
+| 4 | AWS Systems Manager Parameter Store | Store the database URL, read by the API at start-up |
 | 4 | Amazon CloudWatch | Logs and metrics |
 | 4 | AWS Budgets | Billing alerts |
+| 4 | AWS CLI with `aws login` | Set up AWS and deploy by hand, with short-lived credentials |
+| 4 | AWS SDK for JavaScript (`@aws-sdk/client-ssm`) | Read the secret from Parameter Store |
 | 4 | GitHub Actions | CI (lint, test, build) and CD (deploy), signed in to AWS with OIDC |
-| 4 | Helmet | Secure HTTP headers |
-| 4 | express-rate-limit | Rate limiting |
-| 4 | pino **(proposed)** | Structured JSON logs |
+| 3 | Helmet | Secure HTTP headers |
+| 4 | Rate limiting in PostgreSQL | Our own fixed-window counter, shared by every Lambda copy (express-rate-limit keeps counts in memory by default) |
+| 6 | pino **(proposed)** | Structured JSON logs |
 | 5 | API Gateway WebSocket API | Hold duo mode connections and call Lambda for each message |
 | 5 | `ws` | A local WebSocket server for development only |
 | 6 | Playwright | End-to-end tests, including two-tab duo mode |
@@ -297,7 +303,7 @@ the outside services it depends on.
 ```mermaid
 flowchart TB
     Owners(["Owners<br/>daily solo and duo focus"])
-    Visitors(["Portfolio visitors<br/>one-click guest trial"])
+    Visitors(["Portfolio visitors<br/>try it without an account"])
 
     System["pomodoro-app<br/>focus timer for two"]
 
@@ -361,7 +367,6 @@ flowchart LR
     Actions -->|"image"| Registry
     Registry -->|"deploy"| API
     Registry -->|"deploy"| WSL
-    Actions -->|"scheduled guest cleanup"| API
 ```
 
 How it fits together:
@@ -383,7 +388,6 @@ How it fits together:
   message, and disconnect, API Gateway invokes a small room Lambda. It saves
   the connection id in the database, applies the timer action, and sends the
   new state to every connection in the room through API Gateway.
-- **Guest cleanup** runs on a schedule and deletes expired guests.
 
 ### Why AWS for the backend
 
@@ -433,8 +437,7 @@ pomodoro-app/
 ├── docs/design.md
 ├── .github/workflows/
 │   ├── ci.yml                Lint, type check, test, build on every push
-│   ├── deploy-api.yml        Build the image, push it to ECR, update Lambda
-│   └── cleanup-guests.yml    Scheduled guest cleanup
+│   └── deploy-api.yml        Test, build the image, push it to ECR, update Lambda
 ├── packages/shared/src/
 │   ├── timer.ts (+ test)     Pure timer logic, used by web and api
 │   ├── format.ts (+ test)    Milliseconds to "mm:ss"
@@ -450,7 +453,7 @@ pomodoro-app/
 │       ├── main.tsx, App.tsx, index.css
 │       ├── pages/            TimerPage, LoginPage, SignupPage, StatsPage, RoomPage
 │       ├── components/       TimerControls, TaskInput, FinishCard, SessionList,
-│       │                     StatsChart, Navbar, LoadingScreen, GuestBanner
+│       │                     StatsChart, Navbar, LoadingScreen
 │       ├── pwa/              UpdatePrompt, updateRules.ts (+ test)
 │       ├── finish/           finishMessage.ts (+ test): what the card says
 │       ├── scene/            PandaScene, Panda, sky.ts (+ test)
@@ -467,7 +470,7 @@ pomodoro-app/
         ├── db/               client.ts, schema.ts, migrations/
         ├── middleware/       requireAuth, validate, rateLimit, errorHandler
         ├── lib/              password.ts, tokens.ts
-        ├── modules/          auth, sessions, stats, rooms, guests
+        ├── modules/          auth, sessions, stats, rooms
         │                     (each: routes, controller, service, test)
         └── realtime/         roomHub.ts (+ test): room logic with no transport
                               lambdaHandler.ts: API Gateway connect, message, disconnect
@@ -527,7 +530,7 @@ flowchart TB
 | Routes | Map method and path to a controller | Contain logic |
 | Middleware | Authentication and validation | — |
 | Controller | Read the request, call a service, write the response | Contain business rules or query the database |
-| Service | Business rules, for example "guests cannot join real rooms" | Know about HTTP (`req`, `res`) |
+| Service | Business rules, for example "a room holds at most two members" | Know about HTTP (`req`, `res`) |
 | Schema / ORM | Table definitions and queries | — |
 | Error handler | Turn any thrown error into a consistent JSON error | — |
 
@@ -549,11 +552,11 @@ erDiagram
 
     USER {
         uuid id PK
-        string email UK "null for guests"
-        string password_hash "null for guests"
+        string email UK
+        string password_hash
         string display_name
-        boolean is_guest
-        timestamp expires_at "guests only"
+        boolean is_guest "unused: guest trial dropped"
+        timestamp expires_at "unused: guest trial dropped"
         timestamp created_at
     }
 
@@ -618,10 +621,9 @@ erDiagram
 
 Notes:
 
-- **Guests are regular users** with `is_guest = true` and an `expires_at`.
-  Cleanup deletes expired guests, and their sessions are deleted with them
-  (`ON DELETE CASCADE`). A room member who was a guest stays in the room as a
-  nickname (`user_id` set to null).
+- **`is_guest` and `expires_at` are unused.** They were for the guest trial,
+  which was dropped (2026-12-09). Deleting a user still deletes their sessions
+  (`ON DELETE CASCADE`).
 - **A room is joined by code, not by account** (2026-12-07). A member is a
   row of its own: a nickname, and the user id only if they are logged in.
   Joining returns a random member token, stored as a hash like login
@@ -638,7 +640,7 @@ Notes:
   The web app converts between its own shape (end time, milliseconds) and the
   API's (start time, seconds) in one place, `history/convert.ts`.
 - **Indexes:** `focus_session (user_id, started_at)` for history and stats,
-  `user (expires_at)` for cleanup, unique `room (invite_code)`.
+  unique `room (invite_code)`.
 - **Times** are stored as `timestamptz` in UTC. The API sends timestamps as
   milliseconds since the Unix epoch, matching JavaScript's `Date.now()`.
 - `FRIENDSHIP` and `SHARED_GOAL` are phase 6.
@@ -651,8 +653,8 @@ Notes:
 - Request and response bodies are defined once as Zod schemas in
   `packages/shared`, and validated on both sides.
 - Timestamps are milliseconds since the Unix epoch.
-- Everything except sign-up, login, guest creation, and health requires a
-  logged-in user.
+- Everything except sign-up, login, rooms, and health requires a logged-in
+  user. Room endpoints need a member token instead.
 - Errors always use the same shape:
 
 ```json
@@ -678,7 +680,6 @@ Notes:
 | POST | `/api/auth/login` | Log in, set the auth cookie | 3 |
 | POST | `/api/auth/logout` | Clear the auth cookie | 3 |
 | GET | `/api/auth/me` | Current user | 3 |
-| POST | `/api/auth/guest` | Create a guest account with demo data | 4 |
 | GET | `/api/sessions` | List my focus sessions | 3 |
 | POST | `/api/sessions` | Save a focus session | 3 |
 | GET | `/api/stats?range=week&tz=Europe/London` | My focus time and completed sessions per day, in my time zone (`range` is `week` or `month`) | 3 |
@@ -687,7 +688,6 @@ Notes:
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
 | POST | `/api/rooms/{code}/ws-ticket` | Short-lived ticket to open the WebSocket, for a member token | 5 |
 | WS | `wss://{api-gateway-domain}/?ticket=…` | Real-time timer sync. The ticket names the room. | 5 |
-| POST | `/api/internal/cleanup-guests` | Delete expired guests (scheduler only) | 4 |
 | GET | `/api/health` | Health check | 3 |
 
 ### Example: save a focus session
@@ -819,29 +819,7 @@ Login is the same, except the API looks up the user by email and verifies the
 password hash. A wrong email and a wrong password return the same `401`
 message, so the API does not reveal which emails are registered.
 
-### 12.3 Guest trial and cleanup
-
-```mermaid
-sequenceDiagram
-    actor V as Visitor
-    participant W as React app
-    participant A as Express API
-    participant DB as PostgreSQL
-    participant GH as GitHub Actions
-
-    V->>W: Clicks "Try as guest"
-    W->>A: POST /api/auth/guest
-    A->>DB: Insert guest user, expires in 3 days
-    A->>DB: Insert demo focus sessions
-    A-->>W: 201, Set-Cookie
-    W-->>V: Timer and stats with demo data, plus duo mode hint
-    Note over GH: Runs on a schedule
-    GH->>A: POST /api/internal/cleanup-guests (secret token)
-    A->>DB: Delete users where is_guest and expires_at is past
-    Note over DB: Sessions, rooms, and memberships are deleted by cascade
-```
-
-### 12.4 Duo mode
+### 12.3 Duo mode
 
 ```mermaid
 sequenceDiagram
@@ -911,10 +889,19 @@ same countdown, whatever their device clocks say.
   so other users' ids cannot be discovered.
 - Room endpoints and WebSocket messages check room membership, proven by the
   member token, not by a login.
-- **The room code is the key**, so it must be hard to guess and short-lived:
-  6 characters from an alphabet without look-alikes (no 0/O or 1/I/L), about
-  900 million codes; at most two members; a room expires when it is empty or
-  after 24 hours; and joining is rate limited.
+- **The room code is the key.** It is 6 digits (2026-12-09), easy to type on
+  a phone's number pad and to read out loud. That is only a million codes, so
+  the rest of the design keeps guessing useless:
+  - The code comes from `crypto.randomInt`, unique among open rooms.
+  - A room holds at most two members. Once the second person is in, the room
+    is closed to everyone else, so a code is only worth guessing in the
+    minutes between creating a room and the partner joining.
+  - A room nobody has joined expires after 30 minutes **(proposed)**; any room
+    expires when it is empty or after 24 hours.
+  - Failed joins are rate limited per IP address and **across the whole site**
+    (see [Rate limiting](#rate-limiting)). The IP can be faked, but the
+    site-wide limit cannot: at 300 failed joins an hour, one open room has
+    about a 0.03% chance an hour of being found.
 
 ### Input validation
 
@@ -922,21 +909,35 @@ same countdown, whatever their device clocks say.
 - JSON bodies are limited to 10 KB.
 - Task names are limited to 80 characters, in the web app and by a database constraint.
 
-### Rate limiting **(proposed values)**
+### Rate limiting
 
-| Endpoint | Limit per IP |
-|---|---|
-| `POST /api/auth/login` | 5 per minute |
-| `POST /api/auth/signup` | 3 per hour |
-| `POST /api/auth/guest` | 5 per hour |
-| `POST /api/rooms/{code}/join` | 10 per minute (stops guessing codes) |
-| Everything else | 100 per minute |
+| Endpoint | Counted by | Limit |
+|---|---|---|
+| `POST /api/auth/login` | Email address | 10 per 15 minutes |
+| `POST /api/auth/signup` | IP address | 5 per hour |
+| `POST /api/auth/signup` | Whole site | 100 per hour |
+| `POST /api/rooms/{code}/join`, failed | IP address | 10 per minute **(phase 5, proposed)** |
+| `POST /api/rooms/{code}/join`, failed | Whole site | 300 per hour **(phase 5, proposed)** |
 
-Lambda may run several copies of the API at once, and each copy starts with
-empty memory, so counters kept in memory would not add up. The counters are
-kept in PostgreSQL instead **(proposed)**. The real client IP must be read from
-the forwarding headers set by Vercel; how they reach the function URL is
-verified in phase 4.
+A refused request gets `429 Too Many Requests` with a `Retry-After` header.
+
+- **The counters are in PostgreSQL** (`rate_limits`), not in memory. Lambda
+  runs several copies of the API at once (up to 10 on this account) and starts
+  fresh ones at any time, so counters in memory would be split between copies
+  and reset by every cold start. One `INSERT … ON CONFLICT DO UPDATE` counts
+  the attempt, starts a new window when the old one is over, and returns the
+  count, atomically.
+- **The IP address cannot be trusted.** Through the live site, Vercel sets
+  `X-Forwarded-For` and does not let the visitor choose it. But the Lambda
+  function URL is public (it is in `vercel.json`), and a request sent to it
+  directly can carry any `X-Forwarded-For`. So every limit by IP is paired
+  with one that does not depend on it.
+- **Logins are counted by email**, so changing IP address does not help
+  someone guessing one account's password. Every attempt counts, right or
+  wrong, so a correct login cannot reset the count. The cost: anyone can pause
+  logins to an account for 15 minutes by failing on purpose. A short pause,
+  not a lock, keeps that harmless.
+- The limits are checked before the password is hashed, the slow part.
 
 ### WebSocket
 
@@ -960,14 +961,20 @@ verified in phase 4.
 - Local development uses an `.env` file that is git-ignored. `.env.example`
   lists every variable without real values.
 - In production, secrets live in Parameter Store as encrypted `SecureString`
-  parameters. The Lambda functions read them at start-up.
+  parameters. The Lambda function is given only a parameter's name
+  (`DATABASE_URL_PARAMETER`) and reads the value itself at start-up, with its
+  own role. So the secret never appears in the Lambda settings or in GitHub.
 - Each Lambda function has its own IAM role with only the permissions it needs.
   For example, only the room Lambda may send messages to WebSocket connections.
-- GitHub Actions signs in to AWS with OpenID Connect (OIDC) **(proposed)**. It
-  gets a short-lived role session on each run, so no long-lived AWS access key
-  is stored in GitHub.
-- The internal cleanup endpoint requires a secret token stored in GitHub
-  Actions secrets.
+- GitHub Actions signs in to AWS with OpenID Connect (OIDC). It gets a
+  short-lived role session on each run, so no AWS access key is stored in
+  GitHub. The role trusts only this repository's `main` branch, by the
+  immutable subject that includes the owner and repository ids, so a new
+  repository with the same name could not use it. It may only push the API
+  image and update the API function; it cannot read Parameter Store.
+- People use an IAM user with MFA, not the root user, and the AWS CLI signs in
+  with `aws login`, which keeps short-lived credentials (up to 12 hours)
+  instead of an access key.
 
 ### Dependencies
 
@@ -996,7 +1003,8 @@ friendly message instead of a blank page.
 
 | What | How |
 |---|---|
-| API logs | Structured JSON logs (pino) to stdout, collected by CloudWatch Logs, kept for 14 days **(proposed)**. Each request has a request id. Passwords, cookies, and tokens are never logged. |
+| API logs | Logs go to stdout, and Lambda sends them to CloudWatch Logs, in the log group `/aws/lambda/pomodoro-api`, kept for 14 days. Passwords, cookies, tokens, and connection strings are never logged. Structured JSON logs (pino) with a request id **(proposed)**. |
+| Deploys | Each deploy ends by calling `/api/health` on the new version, so a version that cannot start or reach the database fails the workflow. |
 | Health | `GET /api/health` returns 200 and checks the database connection. |
 | Metrics | Built-in CloudWatch metrics for Lambda (invocations, duration, errors, throttles) and API Gateway (connections, messages). |
 | Frontend errors | Error boundary in React. Sentry in phase 6. |
@@ -1008,27 +1016,46 @@ friendly message instead of a blank page.
 
 | Environment | Frontend | Backend | Database |
 |---|---|---|---|
-| Local | `npm run dev` | `npm run dev` in `apps/api` | Neon development branch, or local PostgreSQL |
+| Local | `npm run dev` | `npm run dev:api` | Neon `dev` branch |
 | Preview | Vercel preview deployment for each pull request | — | — |
-| Production | Vercel, from `main` | AWS Lambda, from `main` | Neon main branch |
+| Production | Vercel, from `main` | AWS Lambda (`pomodoro-api`), from `main` | Neon `production` branch |
+
+The `dev` branch is a copy-on-write child of `production`, so it costs almost
+no storage. The API reads `DATABASE_URL` from `.env` locally, and from
+Parameter Store on Lambda.
 
 ### Pipeline
 
 ```mermaid
 flowchart LR
-    Push["Push or pull request"] --> CI["CI: install, lint,<br/>type check, test, build"]
-    CI -->|"fails"| Stop(["Blocked"])
-    CI -->|"passes on main"| Web["Vercel builds<br/>and deploys web"]
-    CI -->|"passes on main"| Login["Sign in to AWS<br/>with OIDC"]
-    Login --> Image["Build Docker image"]
-    Image --> ECR["Push to<br/>Amazon ECR"]
-    ECR --> Migrate["Run database<br/>migrations"]
-    Migrate --> Deploy["Point the Lambda<br/>functions at the new image"]
-    Deploy --> Health["Health check"]
+    Push["Push or pull request"] --> CI["ci.yml: lint, type check,<br/>test, build"]
+    Push -->|"main"| Web["Vercel builds<br/>and deploys web"]
+    Push -->|"main, API changed"| Test["deploy-api.yml:<br/>test the API"]
+    Test -->|"fails"| Stop(["Nothing deployed"])
+    Test -->|"passes"| Login["Sign in to AWS<br/>with OIDC"]
+    Login --> Image["Build the arm64 image<br/>on an arm64 runner"]
+    Image --> ECR["Push to Amazon ECR,<br/>tagged with the commit"]
+    ECR --> Deploy["Point Lambda at<br/>the new image"]
+    Deploy --> Health["Call /api/health"]
 ```
 
-Scheduled workflow: `cleanup-guests.yml` calls the internal cleanup endpoint
-on a schedule **(proposed: daily)**.
+- **Only API changes deploy the API.** The workflow runs when `apps/api`,
+  `packages/shared`, the lockfile, or the workflow itself changes. It has its
+  own test job, because one workflow cannot wait for another's result on a
+  push.
+- **Image tags are the commit** (`git rev-parse --short HEAD`), and the ECR
+  repository refuses to overwrite a tag. A tag always means the same code, and
+  rolling back is pointing Lambda at an older tag. A re-run of the same commit
+  reuses the image it already pushed.
+- **Images are single-architecture.** Lambda does not run multi-architecture
+  images, and Docker adds attestation manifests by default, which make one, so
+  the build uses `--provenance=false --sbom=false`.
+- **Migrations are run by hand, before the deploy**, with the direct (not
+  pooled) connection string typed into `read -s`, so it stays out of the shell
+  history. Every migration so far only adds things, so the running version
+  never notices, and the new version finds its tables ready (expand, then
+  deploy). Running them from the workflow would mean giving GitHub the
+  database password, which the current design avoids.
 
 ## 17. Cost
 
@@ -1041,15 +1068,15 @@ before deploying.
 | Vercel Hobby | About 100 GB fast data transfer per month; personal, non-commercial use only; the project is paused, not billed, if it goes over | About 100 MB | Very low |
 | AWS Lambda | 1 million requests and 400,000 GB-seconds per month, always free | About 155,000 requests; about 15,000 GB-seconds at 512 MB | Very low |
 | Lambda function URL | No charge of its own; only the Lambda use behind it | — | Very low |
-| API Gateway WebSocket API | 1 million messages and 750,000 connection minutes per month, for 12 months only. Then about $1 per million messages and $0.25 per million connection minutes | About 3,000 messages and 7,200 connection minutes | Very low: about **$0.01 a month** after the free year |
+| API Gateway WebSocket API | 1 million messages and 750,000 connection minutes per month for new customers' first 12 months, which this account may not get (see below). Otherwise about $1 per million messages and $0.25 per million connection minutes | About 3,000 messages and 7,200 connection minutes | Very low: about **$0.01 a month**, counted from the start |
 | Neon Free | 100 CU-hours of compute and 1 GB storage per project; scales to zero after 5 minutes | About 25 CU-hours; under 10 MB | Low |
-| Amazon ECR | 500 MB of private storage per month for new customers' first year, then $0.10 per GB-month | One or two images of about 100–200 MB | Very low: about **$0.02 a month** after the first year |
-| Parameter Store | Standard parameters: no charge, at the default throughput | 3–4 parameters | Very low |
+| Amazon ECR | 500 MB of private storage per month for new customers' first year, which this account may not get. Otherwise $0.10 per GB-month. Transfer to Lambda in the same Region is free | Up to three images of about 100 MB compressed (measured), sharing most layers | Very low: about **$0.01–0.03 a month**, counted from the start |
+| Parameter Store | Standard parameters: no charge, at the default throughput | 1 parameter (`/pomodoro/prod/DATABASE_URL`), read once per cold start | Very low |
 | CloudWatch | 5 GB of logs per month, always free | Well under 1 GB | Very low |
-| AWS Budgets | Budgets and alerts are free | 1 budget | None |
-| GitHub Actions | Free for public repositories on standard runners | — | Very low |
+| AWS Budgets | Budgets and alerts are free | 2 budgets | None |
+| GitHub Actions | Standard runners, including the arm64 Linux ones, are free and unlimited for public repositories | — | Very low |
 
-**Expected total:** a few cents a month for API Gateway and ECR, possibly from
+**Expected total:** a few cents a month for API Gateway and ECR, counted from
 the first month (see the account plan below). This is the price of using AWS
 instead of Cloud Run (see [Why AWS for the backend](#why-aws-for-the-backend)).
 
@@ -1059,16 +1086,24 @@ new to AWS, and it ends after 6 months or when its credits run out. Our account
 is on the **Paid plan with no credits**, because an AWS account already existed
 for the same person. Usage is billed from the start, and AWS has no hard spending
 cap on this plan: budgets only send alerts. The guard rails below, MFA on the
-root user, and no long-lived access keys keep the risk small. Which "12 months
-free" offers in the table above apply to this account is checked in phase 4.
+root user, and no long-lived access keys keep the risk small. The "12 months
+free" offers in the table above are for new customers, and the AWS pages do not
+say whether this account gets them, so the estimates assume it does not.
 
 **Guard rails:**
 
-- A zero spend budget, which sends an alert on the first cent.
-- An AWS budget of $1 with alerts at 50%, 90%, and 100%.
-- An ECR lifecycle policy that keeps only the latest two images.
+- A zero spend budget, which sends an alert on the first cent, and a $1 monthly
+  budget with alerts on actual and forecast spend. The alert email address is
+  verified: since 2026-09-30, AWS sends budget alerts only to verified
+  addresses.
+- An ECR lifecycle policy that keeps only the latest three images (enough to
+  roll back).
 - CloudWatch log retention of 14 days, so old logs do not pile up.
-- A Lambda concurrency cap, if the account's quota allows one (checked in phase 4).
+- No separate Lambda concurrency cap: this account's whole limit is 10
+  concurrent executions, which is too low to reserve from, and already bounds
+  how fast the API can run up a bill.
+- Rate limits on login and sign-up (see [Rate limiting](#rate-limiting)), since
+  the function URL can be called directly.
 
 ---
 
@@ -1106,14 +1141,24 @@ free" offers in the table above apply to this account is checked in phase 4.
 | WebSocket uses short-lived tickets | The socket goes straight to API Gateway, a different domain, so the cookie is not sent. A ticket proves who the user is without exposing the session. |
 | Room timer state lives in the database | Lambda keeps nothing between messages, and a reconnecting member gets the right time. |
 | Server sends `serverNow` with every state | Corrects for different device clocks, so both members see the same countdown. |
-| Guests are normal users with an expiry | One code path for both, and cleanup is a single delete. |
 | Logging in is optional; without it, history stays on the device | The timer is useful at once, with nothing to sign up for. An account adds history on every device and stats. |
 | Unsaved sessions wait in a per-user outbox in localStorage | Optimistic UI: a finished session shows at once, even offline. Idempotent saves make every retry safe. One outbox per user, so after a logout nothing is sent to the next person's account. |
 | A session the server refuses (400, 403, 409) is dropped from the outbox | Retrying can never succeed, and keeping it would block everything behind it (a poison message). Offline, 401, 408, 429, and 5xx are retried. |
 | After login, the app asks before adding this device's sessions to the account | A shared phone or laptop may hold someone else's sessions. The import moves them into the outbox first and off the device only after, so an interrupted import can run again without saving anything twice. |
 | The timer is saved on every change and restored when the app opens | Saved as `endsAt`, a running timer needs no catch-up. Only changes are saved, not every tick. |
 | A session that ended while the app was closed counts | Closing and reopening should end the same way as keeping the tab open. It is recorded at its real end time, once the app knows whose history it goes into. |
-| Duo rooms are joined by code, with no login (2026-12-07) | Login (where history is kept) and real-time sync are separate concerns. Two people can start at once, visitors can try it with two tabs, and the room holds no one's data. The code is the key, so it is long, short-lived, and rate limited. |
+| Duo rooms are joined by code, with no login (2026-12-07) | Login (where history is kept) and real-time sync are separate concerns. Two people can start at once, visitors can try it with two tabs, and the room holds no one's data. The code is the key, so it is short-lived, closed once two people are in, and rate limited. |
+| Room codes are 6 digits (2026-12-09) | Easy to type on a phone's number pad and to read out loud. A million codes is few, so the room closes once two people are in, an unjoined room expires soon, and failed joins are limited across the whole site, not only per IP. |
+| No guest trial (2026-12-09) | The timer and duo mode already work without an account, and stats take a 30-second sign-up. The time went to duo mode. |
+| People use an IAM user with MFA and `aws login`, not IAM Identity Center | Identity Center would have created an AWS Organization, and AWS says that ends free tier credits. `aws login` still keeps only short-lived credentials (up to 12 hours), with no access key on disk. |
+| Lambda Web Adapter, not Lambda Web Functions | Web Functions (2026-10) runs Express with no adapter, but it was not in London, takes only .zip files, and bills memory while idle. The Express code would move over unchanged. |
+| The API reads its secret from Parameter Store at start-up | The function only gets the parameter's name. The secret is not in the Lambda settings, and the deploy (a person or GitHub Actions) never sees it. Costs one call per cold start. |
+| One container image for local and Lambda, arm64, run as a non-root user | Multi-stage build with production dependencies only, and a `.dockerignore` that lists what may go in, so a new file (like `.env`) never does by accident. |
+| Image tags are the commit, and ECR refuses to overwrite them | A tag always means the same code. Rolling back is pointing Lambda at an older tag. |
+| GitHub Actions deploys with OIDC, as a role that trusts only this repository's `main` | No AWS key in GitHub. The trust uses GitHub's immutable subject (owner and repository ids), so a new repository with the same name could not use the role. The role cannot read the database secret. |
+| Vercel's rewrite caching is off for `/api` | Projects created after 2026-04-06 cache rewrite responses by `Cache-Control`. API answers differ per user, so none may be cached. |
+| Rate limit counters in PostgreSQL; logins counted by email | Lambda's copies share no memory and restart at any time. The IP address can be faked by calling the function URL directly, but the email being guessed cannot. |
+| Migrations run by hand before the deploy, adding only (expand, then deploy) | The running version ignores new tables, and GitHub never needs the database password. |
 
 ## 19. Open decisions and risks
 
@@ -1122,12 +1167,12 @@ free" offers in the table above apply to this account is checked in phase 4.
 | Topic | Options | Leaning | Decide in |
 |---|---|---|---|
 | Page routing | React Router or a simpler hand-written router | React Router, for invite links | Phase 5 (phase 3 used dialogs instead) |
-| Running Express on Lambda | Lambda Web Adapter with a container image, or Lambda Web Functions (new in 2026-10, no adapter) | **Web Adapter**: keeps Docker in the project, and Web Functions did not launch in London | Phase 4 |
-| Lambda memory | 256 MB to 1 GB | 512 MB, then tune using cold start times | Phase 4 |
-| Rate limit counters | PostgreSQL, or a cap on Lambda concurrency only | PostgreSQL | Phase 4 |
-| Guest cleanup trigger | GitHub Actions schedule or Amazon EventBridge Scheduler | GitHub Actions (no extra AWS setup) | Phase 4 |
-| Infrastructure setup | AWS console, AWS CLI scripts, or Terraform | Console and CLI in phase 4, Terraform in phase 6 | Phase 4 |
-| Guest trial | Keep, cut down to demo stats, or drop | Decide after phase 4's deploy, since duo mode no longer needs it | Phase 4 |
+| Infrastructure as code | Keep the documented CLI commands, or Terraform | Terraform | Phase 6 |
+
+Decided in phase 4 (see [Key design decisions](#18-key-design-decisions)):
+Lambda Web Adapter over Web Functions, 512 MB of memory (cold start about 3
+seconds, including Parameter Store and the database), rate limit counters in
+PostgreSQL, infrastructure set up with the AWS CLI, and no guest trial.
 
 ### Risks
 
@@ -1136,9 +1181,9 @@ free" offers in the table above apply to this account is checked in phase 4.
 | AWS is new to us, and has more moving parts than Cloud Run | Phases 4–5 take longer | Set up one piece at a time and test each; cut scope as below |
 | Every WebSocket message opens a database connection from a fresh Lambda | Slow messages, or too many connections | Use Neon's connection pooler, and reuse the connection while a Lambda stays warm |
 | Cold starts make the first visit feel slow | Visitors may leave | Loading screen; the solo timer works without the API |
-| Real client IP is hidden behind Vercel's proxy | Rate limiting applies to the proxy instead of the user | Verify forwarding headers in phase 4 before enabling rate limits |
+| The client IP can be faked by calling the function URL directly | Limits by IP can be dodged | Logins are limited by email, and every limit by IP has a site-wide one beside it |
 | Free tier terms change | Unexpected limits or costs | Re-check official pages before each deploy phase; budget alerts |
-| Schedule slips | Phases 4–5 late | Cut guest-trial polish or duo presence animations first |
+| Schedule slips | Phase 5 late | The guest trial is already cut; cut duo presence animations next |
 
 ## 20. Delivery plan
 
@@ -1147,8 +1192,8 @@ free" offers in the table above apply to this account is checked in phase 4.
 | 1 | Solo timer, panda scene, sound, task names, localStorage, deploy to Vercel | 2026-11-27 |
 | 2 | PWA: install, offline, update prompt, "time is up" card | 2026-11-28 (done 2026-11-30) |
 | 3 | Monorepo, Express API, PostgreSQL, accounts, stats, offline sync, timer restore | 2026-12-01 (done 2026-12-07) |
-| 4 | Docker, AWS Lambda, ECR, CI/CD, rate limiting, guest trial (may be cut down) | Next |
-| 5 | Duo mode with API Gateway WebSocket, joined by room code | After phase 4 |
+| 4 | Docker, AWS Lambda, ECR, Parameter Store, deploy with OIDC, rate limiting (guest trial dropped) | 2026-12-03 (done 2026-12-09) |
+| 5 | Duo mode with API Gateway WebSocket, joined by a 6-digit room code | 2026-12-11 (next) |
 | 6 | Friends, shared goals, Playwright, Terraform, Sentry | After phase 5 |
 
 ## 21. References
