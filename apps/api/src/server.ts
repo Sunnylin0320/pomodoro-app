@@ -1,8 +1,10 @@
 import { createApp } from './app.ts'
 import { loadEnv } from './config/env.ts'
+import { resolveSecrets } from './config/secrets.ts'
 import { createDatabase, pingDatabase } from './db/client.ts'
 
-const env = loadEnv()
+// In production, fetch the secrets first; then check every setting at once.
+const env = loadEnv(await resolveSecrets(process.env))
 const { db, pool } = createDatabase(env.DATABASE_URL)
 const app = createApp({
   db,
