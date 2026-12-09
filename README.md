@@ -51,8 +51,8 @@ on this device. With it:
 - Stats: focus time per day for the last 7 or 30 days, counted in your own time zone
 - After you log in, it offers to add the sessions this device saved before
 
-Accounts work when you run the API locally. The live demo gets them in phase 4,
-when the API is deployed to AWS.
+On the live demo, Vercel passes `/api` on to the API on AWS Lambda, so the app
+and the API share one origin and the login cookie is a first-party cookie.
 
 ## Tech stack
 
