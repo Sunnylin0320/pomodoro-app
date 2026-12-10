@@ -29,6 +29,13 @@
       "when": 1796860906673,
       "tag": "0003_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796864445265,
+      "tag": "0004_ws_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -14,11 +14,12 @@ import {
   ROOM_MAX_MEMBERS,
   type RoomView,
   type TimerState,
+  type WsTicket,
 } from '@pomodoro/shared'
 import { and, asc, eq, gt, lte } from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
 import { isUniqueViolation } from '../../db/errors.ts'
-import { roomMembers, rooms } from '../../db/schema.ts'
+import { roomMembers, rooms, wsTickets } from '../../db/schema.ts'
 import { HttpError } from '../../lib/httpError.ts'
 import { hashToken, newToken } from '../../lib/sessions.ts'
 
@@ -27,6 +28,8 @@ const MINUTE_MS = 60 * 1000
 export const JOIN_WINDOW_MS = 30 * MINUTE_MS
 /** A room closes for good a day after it was made. */
 export const ROOM_LIFETIME_MS = 24 * 60 * MINUTE_MS
+/** Long enough to open a socket right after asking, short enough to be useless if logged. */
+export const WS_TICKET_LIFETIME_MS = 60 * 1000
 /** Tries before giving up on finding a free code. One retry is already rare. */
 const CODE_ATTEMPTS = 5
 
@@ -144,21 +147,48 @@ export async function joinRoom(
 }
 
 /**
- * A room as one of its members sees it. The member token must belong to this
- * room; anything else is the same 404 as a wrong code.
+ * The room and member a member token belongs to. The token must belong to a
+ * room with this code that is still open; anything else is the same 404 as a
+ * wrong code.
  */
-export async function getRoom(db: Database, code: string, memberToken: string, now = new Date()): Promise<RoomView> {
+async function findMember(db: Database, code: string, memberToken: string, now: Date) {
   const [found] = await db
-    .select({ room: rooms })
+    .select({ room: rooms, member: roomMembers })
     .from(roomMembers)
     .innerJoin(rooms, eq(roomMembers.roomId, rooms.id))
     .where(and(eq(roomMembers.tokenHash, hashToken(memberToken)), eq(rooms.code, code), gt(rooms.expiresAt, now)))
   if (!found) throw roomNotFound()
+  return found
+}
 
+/** A room as one of its members sees it. */
+export async function getRoom(db: Database, code: string, memberToken: string, now = new Date()): Promise<RoomView> {
+  const { room } = await findMember(db, code, memberToken, now)
   const members = await db
     .select()
     .from(roomMembers)
-    .where(eq(roomMembers.roomId, found.room.id))
+    .where(eq(roomMembers.roomId, room.id))
     .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
-  return toRoomView(found.room, members, now)
+  return toRoomView(room, members, now)
+}
+
+/**
+ * A one-time ticket to open the room's WebSocket, for a member. The member
+ * token stays out of the URL; the ticket goes in it, and is useless a minute
+ * later or once used.
+ */
+export async function createWsTicket(
+  db: Database,
+  code: string,
+  memberToken: string,
+  now = new Date(),
+): Promise<WsTicket> {
+  const { member } = await findMember(db, code, memberToken, now)
+  // Tidy up as we go, like expired rooms in createRoom.
+  await db.delete(wsTickets).where(lte(wsTickets.expiresAt, now))
+
+  const ticket = newToken()
+  const expiresAt = new Date(now.getTime() + WS_TICKET_LIFETIME_MS)
+  await db.insert(wsTickets).values({ id: hashToken(ticket), memberId: member.id, expiresAt })
+  return { ticket, expiresAt: expiresAt.getTime() }
 }

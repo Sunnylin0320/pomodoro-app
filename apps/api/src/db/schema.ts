@@ -147,3 +147,42 @@ export const roomMembers = pgTable(
     check('room_members_nickname_length', sql`char_length(${t.nickname}) between 1 and 30`),
   ],
 )
+
+/**
+ * One-time tickets to open a room's WebSocket. A browser cannot put a header
+ * on a WebSocket, so the ticket goes in the URL, where it may be logged. So it
+ * is not the member token itself, it works once, and only for a minute.
+ */
+export const wsTickets = pgTable(
+  'ws_tickets',
+  {
+    /** SHA-256 of the ticket, as hex. */
+    id: text().primaryKey(),
+    memberId: uuid()
+      .notNull()
+      .references(() => roomMembers.id, { onDelete: 'cascade' }),
+    expiresAt: timestamptz().notNull(),
+  },
+  (t) => [index('ws_tickets_member_idx').on(t.memberId)],
+)
+
+/**
+ * Open WebSockets. API Gateway holds the sockets and gives each an id; to send
+ * a room's state, the room Lambda reads the ids here. Lambda keeps nothing in
+ * memory between messages, so this table is the list of who is listening.
+ */
+export const roomConnections = pgTable(
+  'room_connections',
+  {
+    /** API Gateway's connection id. */
+    connectionId: text().primaryKey(),
+    roomId: uuid()
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    memberId: uuid()
+      .notNull()
+      .references(() => roomMembers.id, { onDelete: 'cascade' }),
+    connectedAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [index('room_connections_room_idx').on(t.roomId)],
+)

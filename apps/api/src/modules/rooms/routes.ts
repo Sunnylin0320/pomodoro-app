@@ -15,7 +15,7 @@ import {
   ROOM_JOIN_TOTAL,
 } from '../../lib/rateLimit.ts'
 import { parseBody } from '../../lib/validate.ts'
-import { createRoom, getRoom, joinRoom } from './service.ts'
+import { createRoom, createWsTicket, getRoom, joinRoom } from './service.ts'
 
 /** The token from "Authorization: Bearer <token>", or a 401. */
 function memberToken(req: Request): string {
@@ -48,6 +48,12 @@ export function roomRoutes(db: Database) {
   router.get('/:code', async (req, res) => {
     const code = parseBody(RoomCode, req.params.code)
     res.json({ room: await getRoom(db, code, memberToken(req)) })
+  })
+
+  // Asked right before opening the room's WebSocket, and again on every reconnect.
+  router.post('/:code/ws-ticket', async (req, res) => {
+    const code = parseBody(RoomCode, req.params.code)
+    res.status(201).json(await createWsTicket(db, code, memberToken(req)))
   })
 
   return router

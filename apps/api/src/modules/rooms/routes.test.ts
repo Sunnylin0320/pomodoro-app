@@ -120,3 +120,26 @@ describe('GET /api/rooms/:code', () => {
     expect((await read(mine.code, other.memberToken)).status).toBe(404)
   })
 })
+
+describe('POST /api/rooms/:code/ws-ticket', () => {
+  const ticketFor = (code: string, token?: string) => {
+    const req = request(app).post(`/api/rooms/${code}/ws-ticket`).set('Origin', TEST_ORIGIN)
+    return token ? req.set('Authorization', `Bearer ${token}`) : req
+  }
+
+  it('gives a member a ticket', async () => {
+    const host = (await create({ nickname: 'Sunny' })).body.room
+
+    const response = await ticketFor(host.code, host.memberToken)
+
+    expect(response.status).toBe(201)
+    expect(response.body).toEqual({ ticket: expect.any(String), expiresAt: expect.any(Number) })
+    expect(response.body.ticket).not.toBe(host.memberToken)
+  })
+
+  it('answers 401 without a member token', async () => {
+    const host = (await create({ nickname: 'Sunny' })).body.room
+
+    expect((await ticketFor(host.code)).status).toBe(401)
+  })
+})

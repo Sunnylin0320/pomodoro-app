@@ -43,3 +43,10 @@ export type JoinedRoom = RoomView & {
   memberId: string
   memberToken: string
 }
+
+/** A one-time pass to open the room's WebSocket: `wss://…?ticket=…`. */
+export type WsTicket = {
+  ticket: string
+  /** Milliseconds since 1970. Open the socket before this. */
+  expiresAt: number
+}

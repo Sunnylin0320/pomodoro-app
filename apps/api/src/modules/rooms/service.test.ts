@@ -2,10 +2,18 @@ import { DURATIONS_MS } from '@pomodoro/shared'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Database } from '../../db/client.ts'
-import { roomMembers, rooms } from '../../db/schema.ts'
+import { roomMembers, rooms, wsTickets } from '../../db/schema.ts'
 import { HttpError } from '../../lib/httpError.ts'
 import { createTestDatabase } from '../../test/testApp.ts'
-import { createRoom, getRoom, JOIN_WINDOW_MS, joinRoom, ROOM_LIFETIME_MS } from './service.ts'
+import {
+  createRoom,
+  createWsTicket,
+  getRoom,
+  JOIN_WINDOW_MS,
+  joinRoom,
+  ROOM_LIFETIME_MS,
+  WS_TICKET_LIFETIME_MS,
+} from './service.ts'
 
 /** A fixed "now", so the tests do not depend on today's date. */
 const now = new Date('2026-12-10T12:00:00Z')
@@ -139,5 +147,36 @@ describe('the room timer', () => {
 
     expect(during.timer).toMatchObject({ mode: 'focus', status: 'running' })
     expect(after.timer).toEqual({ mode: 'break', status: 'idle', remainingMs: DURATIONS_MS.break, endsAt: null })
+  })
+})
+
+describe('createWsTicket', () => {
+  it('gives a member a one-minute ticket, keeping only its hash', async () => {
+    const host = await createRoom(db, { nickname: 'Sunny' }, now)
+
+    const { ticket, expiresAt } = await createWsTicket(db, host.code, host.memberToken, now)
+
+    expect(expiresAt).toBe(now.getTime() + WS_TICKET_LIFETIME_MS)
+    const [row] = await db.select().from(wsTickets)
+    expect(row.memberId).toBe(host.memberId)
+    expect(row.id).not.toContain(ticket)
+    expect(row.id).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('refuses a token from another room', async () => {
+    const mine = await createRoom(db, { nickname: 'Sunny' }, now)
+    const other = await createRoom(db, { nickname: 'Fox' }, now)
+
+    const error = await httpErrorFrom(createWsTicket(db, mine.code, other.memberToken, now))
+    expect(error.status).toBe(404)
+  })
+
+  it('deletes expired tickets along the way', async () => {
+    const host = await createRoom(db, { nickname: 'Sunny' }, now)
+    await createWsTicket(db, host.code, host.memberToken, now)
+
+    await createWsTicket(db, host.code, host.memberToken, later(WS_TICKET_LIFETIME_MS))
+
+    expect(await db.select().from(wsTickets)).toHaveLength(1)
   })
 })
