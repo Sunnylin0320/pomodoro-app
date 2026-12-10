@@ -35,3 +35,19 @@ describe('createRoomsApi', () => {
     expect(calls[0]).toEqual({ path: '/api/rooms/482916', options: { headers: { Authorization: 'Bearer secret' } } })
   })
 })
+
+describe('ticket', () => {
+  it('asks for a WebSocket ticket with the member token', async () => {
+    const calls: { path: string; options: unknown }[] = []
+    const api = createRoomsApi(async <T>(path: string, options: unknown = {}) => {
+      calls.push({ path, options })
+      return { ticket: 't', expiresAt: 1 } as T
+    })
+
+    expect(await api.ticket('482916', 'secret')).toEqual({ ticket: 't', expiresAt: 1 })
+    expect(calls[0]).toEqual({
+      path: '/api/rooms/482916/ws-ticket',
+      options: { method: 'POST', headers: { Authorization: 'Bearer secret' } },
+    })
+  })
+})

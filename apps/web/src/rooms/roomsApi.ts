@@ -1,7 +1,7 @@
 // The duo mode room calls. No login needed: creating or joining a room gives a
 // member token, and the token goes with every later call about that room.
 
-import type { JoinedRoom, RoomView } from '@pomodoro/shared'
+import type { JoinedRoom, RoomView, WsTicket } from '@pomodoro/shared'
 import { apiRequest } from '../api/client'
 
 type RoomBody<T> = { room: T }
@@ -22,6 +22,12 @@ export function createRoomsApi(request = apiRequest) {
     async get(code: string, memberToken: string): Promise<RoomView> {
       const path = `/api/rooms/${encodeURIComponent(code)}`
       return (await request<RoomBody<RoomView>>(path, { headers: { Authorization: `Bearer ${memberToken}` } })).room
+    },
+
+    /** A one-time ticket to open the room's WebSocket, good for a minute. */
+    async ticket(code: string, memberToken: string): Promise<WsTicket> {
+      const path = `/api/rooms/${encodeURIComponent(code)}/ws-ticket`
+      return request<WsTicket>(path, { method: 'POST', headers: { Authorization: `Bearer ${memberToken}` } })
     },
   }
 }
