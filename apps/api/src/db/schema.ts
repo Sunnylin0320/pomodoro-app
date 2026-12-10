@@ -92,3 +92,58 @@ export const rateLimits = pgTable('rate_limits', {
   windowStart: timestamptz().notNull(),
   count: integer().notNull(),
 })
+
+/**
+ * A duo mode room: two people sharing one timer. Anyone with the code can
+ * join, logged in or not, so the room holds no one's history, only the
+ * shared timer. The timer columns mirror `TimerState` in packages/shared.
+ */
+export const rooms = pgTable(
+  'rooms',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    /** 6 digits. Unique, and expired rooms are deleted so codes come free again. */
+    code: text().notNull(),
+    timerMode: text({ enum: ['focus', 'break'] }).notNull().default('focus'),
+    timerStatus: text({ enum: ['idle', 'running', 'paused'] }).notNull().default('idle'),
+    /** Time left while idle or paused. */
+    timerRemainingMs: integer().notNull(),
+    /** When a running timer reaches zero. Null unless running. */
+    timerEndsAt: timestamptz(),
+    /** Nobody can join after this, so a code is only worth guessing briefly. */
+    joinBefore: timestamptz().notNull(),
+    /** The room closes for good. */
+    expiresAt: timestamptz().notNull(),
+    createdAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('rooms_code_unique').on(t.code),
+    check('rooms_code_format', sql`${t.code} ~ '^[0-9]{6}$'`),
+    check('rooms_timer_mode_valid', sql`${t.timerMode} in ('focus', 'break')`),
+    check('rooms_timer_status_valid', sql`${t.timerStatus} in ('idle', 'running', 'paused')`),
+  ],
+)
+
+/**
+ * Someone in a room. Not tied to an account: joining returns a random token,
+ * and, like `user_sessions`, only its hash is kept.
+ */
+export const roomMembers = pgTable(
+  'room_members',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    // Deleting a room deletes its members too.
+    roomId: uuid()
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    nickname: text().notNull(),
+    /** SHA-256 of the member token, as hex. */
+    tokenHash: text().notNull(),
+    joinedAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    index('room_members_room_idx').on(t.roomId),
+    uniqueIndex('room_members_token_unique').on(t.tokenHash),
+    check('room_members_nickname_length', sql`char_length(${t.nickname}) between 1 and 30`),
+  ],
+)

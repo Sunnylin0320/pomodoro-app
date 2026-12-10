@@ -16,12 +16,12 @@ export const SESSION_LIFETIME_MS = 30 * DAY_MS
 const RENEW_BELOW_MS = 15 * DAY_MS
 
 /** 32 random bytes: far too many to guess. Base64url is safe in a cookie. */
-function newToken(): string {
+export function newToken(): string {
   return randomBytes(32).toString('base64url')
 }
 
 /** The database keeps only this hash. A fast hash is fine: the token is random, not a password. */
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
 }
 

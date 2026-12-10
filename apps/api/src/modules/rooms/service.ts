@@ -1,0 +1,149 @@
+// Creating, joining, and reading duo mode rooms, with no HTTP in sight.
+//
+// A room is joined by its 6-digit code, with no account. That is only a
+// million codes, so the rules below keep guessing useless: a room takes two
+// people and then nobody else, and it can only be joined in its first
+// 30 minutes. (The HTTP layer adds rate limits on failed joins.)
+
+import { randomInt } from 'node:crypto'
+import { createTimer, type JoinedRoom, type JoinRoomRequest, ROOM_MAX_MEMBERS, type RoomView } from '@pomodoro/shared'
+import { and, asc, eq, gt, lte } from 'drizzle-orm'
+import type { Database } from '../../db/client.ts'
+import { isUniqueViolation } from '../../db/errors.ts'
+import { roomMembers, rooms } from '../../db/schema.ts'
+import { HttpError } from '../../lib/httpError.ts'
+import { hashToken, newToken } from '../../lib/sessions.ts'
+
+const MINUTE_MS = 60 * 1000
+/** How long the partner has to join. After that, the code opens nothing. */
+export const JOIN_WINDOW_MS = 30 * MINUTE_MS
+/** A room closes for good a day after it was made. */
+export const ROOM_LIFETIME_MS = 24 * 60 * MINUTE_MS
+/** Tries before giving up on finding a free code. One retry is already rare. */
+const CODE_ATTEMPTS = 5
+
+type Room = typeof rooms.$inferSelect
+type Member = typeof roomMembers.$inferSelect
+
+/** 000000 to 999999, from the cryptographic random generator, so codes cannot be predicted. */
+function newRoomCode(): string {
+  return randomInt(0, 10 ** 6)
+    .toString()
+    .padStart(6, '0')
+}
+
+/** One answer for "no such code", "expired", and "too late to join", so a guesser learns nothing. */
+function roomNotFound(): HttpError {
+  return new HttpError(404, 'ROOM_NOT_FOUND', 'No open room has this code.')
+}
+
+function toRoomView(room: Room, members: Member[], now: Date): RoomView {
+  return {
+    code: room.code,
+    timer: {
+      mode: room.timerMode,
+      status: room.timerStatus,
+      remainingMs: room.timerRemainingMs,
+      endsAt: room.timerEndsAt?.getTime() ?? null,
+    },
+    members: members.map((member) => ({ id: member.id, nickname: member.nickname })),
+    expiresAt: room.expiresAt.getTime(),
+    serverNow: now.getTime(),
+  }
+}
+
+/** Opens a new room with its creator as the first member. */
+export async function createRoom(db: Database, input: JoinRoomRequest, now = new Date()): Promise<JoinedRoom> {
+  // Tidy up as we go, instead of a scheduled job: this frees the codes of
+  // expired rooms, and deleting a room deletes its members (ON DELETE CASCADE).
+  await db.delete(rooms).where(lte(rooms.expiresAt, now))
+
+  const timer = createTimer()
+  const token = newToken()
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // Both rows or neither: a room never exists without its creator.
+      return await db.transaction(async (tx) => {
+        const [room] = await tx
+          .insert(rooms)
+          .values({
+            code: newRoomCode(),
+            timerMode: timer.mode,
+            timerStatus: timer.status,
+            timerRemainingMs: timer.remainingMs,
+            joinBefore: new Date(now.getTime() + JOIN_WINDOW_MS),
+            expiresAt: new Date(now.getTime() + ROOM_LIFETIME_MS),
+          })
+          .returning()
+        const [member] = await tx
+          .insert(roomMembers)
+          .values({ roomId: room.id, nickname: input.nickname, tokenHash: hashToken(token) })
+          .returning()
+        return { ...toRoomView(room, [member], now), memberId: member.id, memberToken: token }
+      })
+    } catch (error) {
+      // The unique index on the code decides. If an open room already has this
+      // code, try another one.
+      if (isUniqueViolation(error) && attempt < CODE_ATTEMPTS) continue
+      throw error
+    }
+  }
+}
+
+/** Joins a room by its code. Throws 404 for a code that opens nothing, 409 when the room is full. */
+export async function joinRoom(
+  db: Database,
+  code: string,
+  input: JoinRoomRequest,
+  now = new Date(),
+): Promise<JoinedRoom> {
+  const token = newToken()
+
+  return db.transaction(async (tx) => {
+    // FOR UPDATE locks the room's row until this transaction ends. Two people
+    // joining at the same moment take turns here, so the second one counts the
+    // first one's row and the room never ends up with three members.
+    const [room] = await tx
+      .select()
+      .from(rooms)
+      .where(and(eq(rooms.code, code), gt(rooms.joinBefore, now), gt(rooms.expiresAt, now)))
+      .for('update')
+    if (!room) throw roomNotFound()
+
+    const members = await tx
+      .select()
+      .from(roomMembers)
+      .where(eq(roomMembers.roomId, room.id))
+      .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
+    if (members.length >= ROOM_MAX_MEMBERS) {
+      throw new HttpError(409, 'ROOM_FULL', 'This room already has two people in it.')
+    }
+
+    const [member] = await tx
+      .insert(roomMembers)
+      .values({ roomId: room.id, nickname: input.nickname, tokenHash: hashToken(token) })
+      .returning()
+    return { ...toRoomView(room, [...members, member], now), memberId: member.id, memberToken: token }
+  })
+}
+
+/**
+ * A room as one of its members sees it. The member token must belong to this
+ * room; anything else is the same 404 as a wrong code.
+ */
+export async function getRoom(db: Database, code: string, memberToken: string, now = new Date()): Promise<RoomView> {
+  const [found] = await db
+    .select({ room: rooms })
+    .from(roomMembers)
+    .innerJoin(rooms, eq(roomMembers.roomId, rooms.id))
+    .where(and(eq(roomMembers.tokenHash, hashToken(memberToken)), eq(rooms.code, code), gt(rooms.expiresAt, now)))
+  if (!found) throw roomNotFound()
+
+  const members = await db
+    .select()
+    .from(roomMembers)
+    .where(eq(roomMembers.roomId, found.room.id))
+    .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
+  return toRoomView(found.room, members, now)
+}
