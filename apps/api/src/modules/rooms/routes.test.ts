@@ -30,7 +30,7 @@ describe('POST /api/rooms', () => {
 
     expect(response.status).toBe(201)
     expect(response.body.room.code).toMatch(/^\d{6}$/)
-    expect(response.body.room.members).toEqual([{ id: response.body.room.memberId, nickname: 'Sunny' }])
+    expect(response.body.room.members).toEqual([{ id: response.body.room.memberId, nickname: 'Sunny', online: false }])
     expect(response.body.room.memberToken).toEqual(expect.any(String))
     expect(response.headers['set-cookie']).toBeUndefined()
   })

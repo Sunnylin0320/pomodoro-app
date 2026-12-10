@@ -25,6 +25,8 @@ export type JoinRoomRequest = z.infer<typeof JoinRoomRequest>
 export type RoomMember = {
   id: string
   nickname: string
+  /** Has a socket open to the room right now. */
+  online: boolean
 }
 
 /** What a member sees of a room. */

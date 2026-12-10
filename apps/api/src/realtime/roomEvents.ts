@@ -9,7 +9,7 @@ import type { Database } from '../db/client.ts'
 import { roomConnections, roomMembers, rooms, wsTickets } from '../db/schema.ts'
 import { HttpError } from '../lib/httpError.ts'
 import { hashToken } from '../lib/sessions.ts'
-import { listMembers, storedTimer, toRoomView } from '../modules/rooms/service.ts'
+import { listMembers, onlineMemberIds, storedTimer, toRoomView } from '../modules/rooms/service.ts'
 import { handleMessage } from './roomHub.ts'
 
 /** One message for one socket. */
@@ -19,7 +19,8 @@ type Room = typeof rooms.$inferSelect
 
 /** The room's state for each of `connectionIds`. */
 async function stateFor(db: Database, room: Room, connectionIds: string[], now: Date): Promise<Outgoing[]> {
-  const message: ServerMessage = { type: 'state', room: toRoomView(room, await listMembers(db, room.id), now) }
+  const [members, online] = await Promise.all([listMembers(db, room.id), onlineMemberIds(db, room.id)])
+  const message: ServerMessage = { type: 'state', room: toRoomView(room, members, now, online) }
   return connectionIds.map((connectionId) => ({ connectionId, message }))
 }
 
@@ -37,7 +38,7 @@ async function connectionIdsIn(db: Database, roomId: string): Promise<string[]> 
  *
  * The new socket gets nothing yet: API Gateway cannot send on a connection
  * until it is complete, so the client asks with "sync" once it is open. The
- * others hear that someone connected (useful from 5-6, for presence).
+ * others hear that someone connected: the room state now shows them online.
  */
 export async function connect(
   db: Database,
@@ -108,10 +109,17 @@ export async function receive(db: Database, connectionId: string, raw: string, n
 }
 
 /**
- * A socket closed, or turned out to be gone when we sent to it. Forget it.
- * Returns nothing to send for now; presence (5-6) will tell the partner.
+ * A socket closed, or turned out to be gone when we sent to it. Forget it,
+ * and tell whoever is still in the room, so they see their partner go away.
  */
-export async function disconnect(db: Database, connectionId: string): Promise<Outgoing[]> {
-  await db.delete(roomConnections).where(eq(roomConnections.connectionId, connectionId))
-  return []
+export async function disconnect(db: Database, connectionId: string, now = new Date()): Promise<Outgoing[]> {
+  const [gone] = await db
+    .delete(roomConnections)
+    .where(eq(roomConnections.connectionId, connectionId))
+    .returning({ roomId: roomConnections.roomId })
+  if (!gone) return []
+
+  const [room] = await db.select().from(rooms).where(and(eq(rooms.id, gone.roomId), gt(rooms.expiresAt, now)))
+  if (!room) return []
+  return stateFor(db, room, await connectionIdsIn(db, room.id), now)
 }

@@ -64,9 +64,19 @@ export function RoomBar({ membership, room, socketStatus, onLeave }: RoomBarProp
       <div className="flex items-center justify-between gap-2">
         <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-700">
           {members.map((member) => (
-            <li key={member.id}>
-              🐼 {member.nickname}
-              {member.id === membership.memberId && <span className="text-slate-400"> (you)</span>}
+            <li key={member.id} className="flex items-center gap-1.5">
+              {/* A dot, and words for screen readers: color alone says nothing to them. */}
+              <span
+                aria-hidden="true"
+                className={`size-2 rounded-full ${member.online ? 'bg-emerald-500' : 'bg-slate-300'}`}
+              />
+              {member.nickname}
+              {member.id === membership.memberId ? (
+                <span className="text-slate-400">(you)</span>
+              ) : (
+                !member.online && <span className="text-slate-400">(away)</span>
+              )}
+              <span className="sr-only">{member.online ? ', online' : ', away'}</span>
             </li>
           ))}
           {waiting && <li className="text-slate-400">Waiting for your partner…</li>}

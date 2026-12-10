@@ -41,7 +41,7 @@ describe('createRoom', () => {
 
     expect(room.code).toMatch(/^\d{6}$/)
     expect(room.timer).toEqual({ mode: 'focus', status: 'idle', remainingMs: DURATIONS_MS.focus, endsAt: null })
-    expect(room.members).toEqual([{ id: room.memberId, nickname: 'Sunny' }])
+    expect(room.members).toEqual([{ id: room.memberId, nickname: 'Sunny', online: false }])
     expect(room.expiresAt).toBe(now.getTime() + ROOM_LIFETIME_MS)
     expect(room.serverNow).toBe(now.getTime())
     expect(room.memberToken.length).toBeGreaterThan(30)

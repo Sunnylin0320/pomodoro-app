@@ -56,18 +56,23 @@ function clientFor(event: WebSocketEvent): ApiGatewayManagementApiClient {
 }
 
 async function deliver(db: Database, client: ApiGatewayManagementApiClient, outgoing: Outgoing[]) {
-  await Promise.all(
-    outgoing.map(async ({ connectionId, message }) => {
+  const followUps = await Promise.all(
+    outgoing.map(async ({ connectionId, message }): Promise<Outgoing[]> => {
       try {
         await client.send(new PostToConnectionCommand({ ConnectionId: connectionId, Data: JSON.stringify(message) }))
+        return []
       } catch (error) {
         // The socket closed without a $disconnect reaching us (a phone went
-        // to sleep, say). Forget it, so we stop sending to it.
-        if (error instanceof GoneException) await disconnect(db, connectionId)
-        else throw error
+        // to sleep, say). Forget it, so we stop sending to it, and tell the
+        // others that this member is away.
+        if (error instanceof GoneException) return disconnect(db, connectionId)
+        throw error
       }
     }),
   )
+  // Each round removes the sockets that were gone, so this ends.
+  const more = followUps.flat()
+  if (more.length > 0) await deliver(db, client, more)
 }
 
 export async function handler(event: WebSocketEvent): Promise<WebSocketResult> {

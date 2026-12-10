@@ -136,7 +136,52 @@ describe('receive', () => {
   })
 })
 
+describe('presence', () => {
+  it('shows who has a socket open', async () => {
+    const { sunny, bear, ticketFor } = await roomForTwo()
+
+    // Bear connects while Sunny is already in: Sunny hears that Bear is here.
+    await connect(db, 'sunny-socket', await ticketFor(sunny), now)
+    const toSunny = await connect(db, 'bear-socket', await ticketFor(bear), now)
+
+    expect(recipients(toSunny)).toEqual(['sunny-socket'])
+    expect(stateOf(toSunny).members.map((m) => [m.nickname, m.online])).toEqual([
+      ['Sunny', true],
+      ['Bear', true],
+    ])
+  })
+
+  it('counts a member with two sockets (two tabs) once, and online until both close', async () => {
+    const { sunny, bear, ticketFor } = await roomForTwo()
+    await connect(db, 'sunny-socket', await ticketFor(sunny), now)
+    await connect(db, 'bear-phone', await ticketFor(bear), now)
+    await connect(db, 'bear-laptop', await ticketFor(bear), now)
+
+    const afterOne = await disconnect(db, 'bear-phone', now)
+    expect(stateOf(afterOne).members.find((m) => m.nickname === 'Bear')?.online).toBe(true)
+
+    const afterBoth = await disconnect(db, 'bear-laptop', now)
+    expect(stateOf(afterBoth).members.find((m) => m.nickname === 'Bear')?.online).toBe(false)
+  })
+})
+
 describe('disconnect', () => {
+  it('tells whoever is still in the room that the partner went away', async () => {
+    await bothConnected()
+
+    const outgoing = await disconnect(db, 'bear-socket', now)
+
+    expect(recipients(outgoing)).toEqual(['sunny-socket'])
+    expect(stateOf(outgoing).members.map((m) => m.online)).toEqual([true, false])
+  })
+
+  it('sends nothing for a socket it never knew, or a room that has closed', async () => {
+    await bothConnected()
+
+    expect(await disconnect(db, 'unknown-socket', now)).toEqual([])
+    expect(await disconnect(db, 'bear-socket', later(25 * 60 * 60 * 1000))).toEqual([])
+  })
+
   it('forgets the socket, so the partner alone hears about changes', async () => {
     await bothConnected()
 

@@ -114,6 +114,10 @@ function App() {
 
   // In development, the preview panel can take over the scene.
   const isPreviewing = import.meta.env.DEV && preview.enabled
+  // Your partner's panda appears once they have joined, faded while they are away.
+  const partnerMember = room.membership ? room.room?.members.find((m) => m.id !== room.membership?.memberId) : undefined
+  const partner = partnerMember ? (partnerMember.online ? 'online' : 'away') : undefined
+
   const scene = isPreviewing
     ? { mode: preview.mode, status: 'running' as const, progress: preview.progress }
     : { mode: timer.mode, status: timer.status, progress: timer.progress }
@@ -123,7 +127,7 @@ function App() {
       <AccountButton auth={auth} dialog={accountDialog} onDialogChange={setAccountDialog} />
 
       <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
-        <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} />
+        <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} partner={partner} />
       </div>
 
       {/* The task name belongs to focus sessions, so breaks don't ask for one.

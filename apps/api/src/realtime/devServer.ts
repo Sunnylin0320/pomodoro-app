@@ -59,7 +59,7 @@ server.on('connection', (socket, request) => {
 
   socket.on('close', async () => {
     sockets.delete(connectionId)
-    if (await connected) await disconnect(db, connectionId)
+    if (await connected) deliver(await disconnect(db, connectionId))
   })
 })
 

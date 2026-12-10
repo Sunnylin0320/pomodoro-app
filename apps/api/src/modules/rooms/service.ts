@@ -19,7 +19,7 @@ import {
 import { and, asc, eq, gt, lte } from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
 import { isUniqueViolation } from '../../db/errors.ts'
-import { roomMembers, rooms, wsTickets } from '../../db/schema.ts'
+import { roomConnections, roomMembers, rooms, wsTickets } from '../../db/schema.ts'
 import { HttpError } from '../../lib/httpError.ts'
 import { hashToken, newToken } from '../../lib/sessions.ts'
 
@@ -58,13 +58,14 @@ export function storedTimer(room: Room): TimerState {
   }
 }
 
-export function toRoomView(room: Room, members: Member[], now: Date): RoomView {
+/** `online`: the members with a socket open to the room (none for a room just made or joined). */
+export function toRoomView(room: Room, members: Member[], now: Date, online: ReadonlySet<string> = new Set()): RoomView {
   return {
     code: room.code,
     // A focus that ended since the last message is shown as the break it has
     // become. Nothing is saved here: the next action saves it (see roomHub.ts).
     timer: advanceIfFinished(storedTimer(room), now.getTime()),
-    members: members.map((member) => ({ id: member.id, nickname: member.nickname })),
+    members: members.map((member) => ({ id: member.id, nickname: member.nickname, online: online.has(member.id) })),
     expiresAt: room.expiresAt.getTime(),
     serverNow: now.getTime(),
   }
@@ -170,10 +171,22 @@ export function listMembers(db: Database, roomId: string): Promise<Member[]> {
     .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
 }
 
+/**
+ * The members with at least one socket open to the room. Presence needs no
+ * table of its own: the open sockets already say who is here.
+ */
+export async function onlineMemberIds(db: Database, roomId: string): Promise<Set<string>> {
+  const rows = await db
+    .selectDistinct({ memberId: roomConnections.memberId })
+    .from(roomConnections)
+    .where(eq(roomConnections.roomId, roomId))
+  return new Set(rows.map((row) => row.memberId))
+}
+
 /** A room as one of its members sees it. */
 export async function getRoom(db: Database, code: string, memberToken: string, now = new Date()): Promise<RoomView> {
   const { room } = await findMember(db, code, memberToken, now)
-  return toRoomView(room, await listMembers(db, room.id), now)
+  return toRoomView(room, await listMembers(db, room.id), now, await onlineMemberIds(db, room.id))
 }
 
 /**

@@ -74,6 +74,11 @@ const NEAR_GROUND = 'M0 81 Q20 77 42 80 Q60 82.5 78 79.5 Q90 78 100 80 V100 H0 Z
 const PANDA_POSITION = { x: 50, scale: 0.7 }
 /** During focus, the cheeseburger waits on the grass next to the panda. */
 const BURGER_POSITION = { x: 82, scale: 0.42 }
+/** In a room: you on the left, your partner on the right, a little smaller so
+ * both fit even lying down, and the burger moved out of their way. */
+const DUO_POSITIONS = { you: { x: 25, scale: 0.55 }, partner: { x: 60, scale: 0.55 }, burger: { x: 88, scale: 0.42 } }
+/** A partner with no socket open fades, but stays: they are still in the room. */
+const AWAY_OPACITY = 0.35
 
 /** When the mode switches, colors fade to their new value. */
 const FILL_TRANSITION = 'motion-safe:transition-[fill] motion-safe:duration-1000'
@@ -83,6 +88,8 @@ type PandaSceneProps = {
   mode: Mode
   status: Status
   progress: number
+  /** In a room, whether the partner is connected. Leave out when focusing alone, or before they join. */
+  partner?: 'online' | 'away'
 }
 
 const POSE_DESCRIPTIONS: Record<PandaPose, string> = {
@@ -93,7 +100,7 @@ const POSE_DESCRIPTIONS: Record<PandaPose, string> = {
   sleeping: 'asleep, hugging the empty wrapper',
 }
 
-export function PandaScene({ mode, status, progress }: PandaSceneProps) {
+export function PandaScene({ mode, status, progress, partner }: PandaSceneProps) {
   // Gradients and masks are found by id, so each scene needs ids no other element on the page uses.
   // useId gives a unique one; we drop characters that are awkward inside url(#...).
   const id = useId().replace(/[^a-zA-Z0-9-]/g, '')
@@ -140,9 +147,20 @@ export function PandaScene({ mode, status, progress }: PandaSceneProps) {
   /** How dark the plants are: 0 at noon, darker as the sun sets, 1 at night. */
   const shade = isFocus ? progress * 0.7 : 1
 
-  const label = isFocus
-    ? `Panda ${POSE_DESCRIPTIONS[pose]} next to a cheeseburger while the sun sets`
-    : `Panda ${POSE_DESCRIPTIONS[pose]} under the moon`
+  const pandas = partner ? 'Two pandas' : 'Panda'
+  const place = isFocus ? 'next to a cheeseburger while the sun sets' : 'under the moon'
+  // Two pandas share a pose; eating "a cheeseburger" reads fine for both.
+  const away = partner === 'away' ? ' Your partner is away, so their panda is faded.' : ''
+  const label = `${pandas} ${POSE_DESCRIPTIONS[pose]} ${place}.${away}`
+
+  const burger = partner ? DUO_POSITIONS.burger : BURGER_POSITION
+  // One panda alone; in a room, yours and your partner's, in the same pose.
+  const pandaSpots = partner
+    ? [
+        { key: 'you', ...DUO_POSITIONS.you, opacity: 1 },
+        { key: 'partner', ...DUO_POSITIONS.partner, opacity: partner === 'away' ? AWAY_OPACITY : 1 },
+      ]
+    : [{ key: 'you', ...PANDA_POSITION, opacity: 1 }]
 
   return (
     <svg viewBox="0 0 100 100" role="img" aria-label={label} className="block w-full">
@@ -221,17 +239,24 @@ export function PandaScene({ mode, status, progress }: PandaSceneProps) {
       ))}
 
       {isFocus && (
-        <g transform={`translate(${BURGER_POSITION.x} ${HORIZON_Y + 2}) scale(${BURGER_POSITION.scale})`}>
+        <g transform={`translate(${burger.x} ${HORIZON_Y + 2}) scale(${burger.scale})`}>
           <Cheeseburger />
         </g>
       )}
 
-      <g transform={`translate(${PANDA_POSITION.x} ${HORIZON_Y + 2}) scale(${PANDA_POSITION.scale})`}>
-        {/* A new key on every pose change makes React mount a fresh group, which replays the fade-in. */}
-        <g key={pose} className="motion-safe:animate-fade-in">
-          <Panda pose={pose} />
+      {pandaSpots.map((spot) => (
+        <g
+          key={spot.key}
+          transform={`translate(${spot.x} ${HORIZON_Y + 2}) scale(${spot.scale})`}
+          opacity={spot.opacity}
+          className="motion-safe:transition-opacity motion-safe:duration-700"
+        >
+          {/* A new key on every pose change makes React mount a fresh group, which replays the fade-in. */}
+          <g key={pose} className="motion-safe:animate-fade-in">
+            <Panda pose={pose} />
+          </g>
         </g>
-      </g>
+      ))}
 
       {status === 'paused' && (
         <text x={50} y={10} textAnchor="middle" fontSize={5} fontWeight={600} fill="#FFFFFF">
