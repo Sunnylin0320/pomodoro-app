@@ -10,7 +10,11 @@ class FakeSocket implements WebSocketLike {
   closed = false
   private listeners: Record<string, ((event: { data?: unknown }) => void)[]> = {}
 
-  constructor(readonly url: string) {}
+  readonly url: string
+
+  constructor(url: string) {
+    this.url = url
+  }
 
   addEventListener(type: string, listener: (event: { data?: unknown }) => void) {
     ;(this.listeners[type] ??= []).push(listener)

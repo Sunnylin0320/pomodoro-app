@@ -15,6 +15,7 @@ import { useSessions } from './history/useSessions'
 import { useAuth } from './auth/useAuth'
 import { roomCodeFromUrl } from './rooms/roomStorage'
 import { useRoom } from './rooms/useRoom'
+import { useRoomTimer } from './rooms/useRoomTimer'
 import { UpdatePrompt } from './pwa/UpdatePrompt'
 import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
@@ -76,7 +77,20 @@ function App() {
     if (finishedMode === 'focus') addFocusSession(task, DURATIONS_MS.focus)
   }
 
-  const timer = useTimer({ initial: restored.timer, onFinish: handleFinish })
+  // Two timers: your own, and the room's. Both hooks always run (React needs
+  // the same hooks on every render); the screen shows the room's while in one.
+  const solo = useTimer({ initial: restored.timer, onFinish: handleFinish })
+  const roomTimer = useRoomTimer({ room: room.room, offsetMs: room.offsetMs, send: room.send, onFinish: handleFinish })
+  const inRoom = room.membership !== null
+  const timer = inRoom ? roomTimer : solo
+
+  // Your own timer waits while you are in a room, so it does not chime in the
+  // middle of a shared session. It is still there, paused, after leaving.
+  const soloRunning = solo.status === 'running'
+  const pauseSolo = solo.pause
+  useEffect(() => {
+    if (inRoom && soloRunning) pauseSolo()
+  }, [inRoom, soloRunning, pauseSolo])
 
   // Show the countdown in the browser tab. Only touches the page when the text changes.
   const title = getDocumentTitle(timer.mode, timer.status, timer.remainingMs)
@@ -131,12 +145,13 @@ function App() {
         onPause={timer.pause}
         onReset={timer.reset}
         onSkip={timer.skip}
+        disabled={inRoom && room.socketStatus !== 'open'}
       />
 
       {/* Rooms need the API, like accounts: hidden on a site without one. */}
       {auth.state.status === 'ready' &&
         (room.membership ? (
-          <RoomBar membership={room.membership} room={room.room} onLeave={room.leave} />
+          <RoomBar membership={room.membership} room={room.room} socketStatus={room.socketStatus} onLeave={room.leave} />
         ) : (
           <button
             type="button"

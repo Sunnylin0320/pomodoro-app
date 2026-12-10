@@ -1,11 +1,13 @@
 import type { RoomView } from '@pomodoro/shared'
 import { useState } from 'react'
+import type { SocketStatus } from '../rooms/roomSocket'
 import { inviteLink, type RoomMembership } from '../rooms/roomStorage'
 
 type RoomBarProps = {
   membership: RoomMembership
   /** Null until the server has answered. */
   room: RoomView | null
+  socketStatus: SocketStatus
   onLeave: () => void
 }
 
@@ -13,7 +15,7 @@ const SMALL_BUTTON =
   'rounded-full border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500'
 
 /** The room this device is in: its code, who is in it, and a way to invite or leave. */
-export function RoomBar({ membership, room, onLeave }: RoomBarProps) {
+export function RoomBar({ membership, room, socketStatus, onLeave }: RoomBarProps) {
   const [copied, setCopied] = useState(false)
   const members = room?.members ?? []
   const waiting = room !== null && members.length < 2
@@ -46,6 +48,12 @@ export function RoomBar({ membership, room, onLeave }: RoomBarProps) {
           <span className="font-mono text-lg font-semibold tracking-widest text-slate-800 tabular-nums">
             {membership.code}
           </span>
+          {socketStatus !== 'open' && (
+            // aria-live: a screen reader hears when the connection drops or comes back.
+            <span aria-live="polite" className="ml-2 text-xs text-amber-700">
+              {socketStatus === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+            </span>
+          )}
         </p>
         <button type="button" onClick={() => void copyInvite()} className={SMALL_BUTTON}>
           {/* aria-live: a screen reader hears that the copy worked. */}
