@@ -21,6 +21,8 @@ type RequestOptions = {
   body?: unknown
   /** Cancels the request, for example when a page closes. */
   signal?: AbortSignal
+  /** Extra headers, such as a room member's "Authorization: Bearer …". */
+  headers?: Record<string, string>
 }
 
 type ErrorBody = { error: { code: string; message: string } }
@@ -36,14 +38,17 @@ function isErrorBody(value: unknown): value is ErrorBody {
  * fetch; tests pass a fake one, so they need no server.
  */
 export function createApiClient(fetchFn: typeof fetch = (...args) => fetch(...args)) {
-  return async function apiRequest<T>(path: string, { method = 'GET', body, signal }: RequestOptions = {}): Promise<T> {
+  return async function apiRequest<T>(
+    path: string,
+    { method = 'GET', body, signal, headers }: RequestOptions = {},
+  ): Promise<T> {
     let response: Response
     try {
       response = await fetchFn(path, {
         method,
         // Same origin only: the cookie goes to our own API and nowhere else.
         credentials: 'same-origin',
-        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal,
       })

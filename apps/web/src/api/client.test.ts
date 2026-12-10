@@ -33,6 +33,15 @@ describe('apiRequest', () => {
     expect(init?.body).toBe('{"taskName":"Read"}')
   })
 
+  it('sends extra headers alongside the JSON one', async () => {
+    const { calls, request } = fakeFetch(() => json(200, {}))
+    await request('/api/rooms/123456', { headers: { Authorization: 'Bearer abc' } })
+    await request('/api/rooms', { method: 'POST', body: {}, headers: { Authorization: 'Bearer abc' } })
+
+    expect(calls[0].init?.headers).toEqual({ Authorization: 'Bearer abc' })
+    expect(calls[1].init?.headers).toEqual({ 'Content-Type': 'application/json', Authorization: 'Bearer abc' })
+  })
+
   it("turns the API's error shape into an ApiError with its code", async () => {
     const { request } = fakeFetch(() => json(401, { error: { code: 'NOT_LOGGED_IN', message: 'Log in first.' } }))
 

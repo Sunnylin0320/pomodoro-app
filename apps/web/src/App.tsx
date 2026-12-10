@@ -3,6 +3,8 @@ import { AccountButton } from './components/AccountButton'
 import type { AccountMode } from './components/AccountDialog'
 import { FinishCard } from './components/FinishCard'
 import { ImportPrompt } from './components/ImportPrompt'
+import { RoomBar } from './components/RoomBar'
+import { RoomDialog } from './components/RoomDialog'
 import { StatsPanel } from './components/StatsPanel'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
@@ -11,6 +13,8 @@ import { getFinishMessage } from './finish/finishMessage'
 import { getTodaySessions } from './history/history'
 import { useSessions } from './history/useSessions'
 import { useAuth } from './auth/useAuth'
+import { roomCodeFromUrl } from './rooms/roomStorage'
+import { useRoom } from './rooms/useRoom'
 import { UpdatePrompt } from './pwa/UpdatePrompt'
 import { PandaScene } from './scene/PandaScene'
 import { ScenePreview, type ScenePreviewState } from './scene/ScenePreview'
@@ -34,6 +38,16 @@ function App() {
   // While the app is still asking who is logged in, the owner is not known yet (undefined).
   const owner = auth.state.status === 'loading' ? undefined : auth.state.status === 'ready' ? (auth.state.user?.id ?? null) : null
   const { sessions, pendingIds, addFocusSession, deviceSessionCount, importDeviceSessions } = useSessions(owner)
+  const room = useRoom()
+  // An invite link (?room=482916) opens the room dialog with the code filled in,
+  // unless this device is already in a room.
+  const [inviteCode] = useState(() => roomCodeFromUrl(window.location.search))
+  const [roomDialogOpen, setRoomDialogOpen] = useState(() => inviteCode !== null && room.membership === null)
+  useEffect(() => {
+    // Take the code out of the address bar, so a reload does not ask again.
+    if (inviteCode) window.history.replaceState(null, '', window.location.pathname)
+  }, [inviteCode])
+
   // "Not now" hides the offer until the app opens again.
   const [importDismissed, setImportDismissed] = useState(false)
   // Goes up each time a session reaches the server, so the stats ask again.
@@ -118,6 +132,30 @@ function App() {
         onReset={timer.reset}
         onSkip={timer.skip}
       />
+
+      {/* Rooms need the API, like accounts: hidden on a site without one. */}
+      {auth.state.status === 'ready' &&
+        (room.membership ? (
+          <RoomBar membership={room.membership} room={room.room} onLeave={room.leave} />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setRoomDialogOpen(true)}
+            className="rounded-full px-4 py-2 font-medium text-emerald-700 hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+          >
+            👥 Focus together
+          </button>
+        ))}
+
+      {roomDialogOpen && (
+        <RoomDialog
+          defaultNickname={(auth.state.status === 'ready' && auth.state.user?.displayName) || ''}
+          inviteCode={inviteCode ?? undefined}
+          onCreate={room.create}
+          onJoin={room.join}
+          onClose={() => setRoomDialogOpen(false)}
+        />
+      )}
 
       {deviceSessionCount > 0 && !importDismissed && (
         <ImportPrompt count={deviceSessionCount} onImport={importDeviceSessions} onDismiss={() => setImportDismissed(true)} />
