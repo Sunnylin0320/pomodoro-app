@@ -6,7 +6,15 @@
 // 30 minutes. (The HTTP layer adds rate limits on failed joins.)
 
 import { randomInt } from 'node:crypto'
-import { createTimer, type JoinedRoom, type JoinRoomRequest, ROOM_MAX_MEMBERS, type RoomView } from '@pomodoro/shared'
+import {
+  advanceIfFinished,
+  createTimer,
+  type JoinedRoom,
+  type JoinRoomRequest,
+  ROOM_MAX_MEMBERS,
+  type RoomView,
+  type TimerState,
+} from '@pomodoro/shared'
 import { and, asc, eq, gt, lte } from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
 import { isUniqueViolation } from '../../db/errors.ts'
@@ -37,15 +45,22 @@ function roomNotFound(): HttpError {
   return new HttpError(404, 'ROOM_NOT_FOUND', 'No open room has this code.')
 }
 
+/** The timer as stored. It may have finished since: see toRoomView. */
+export function storedTimer(room: Room): TimerState {
+  return {
+    mode: room.timerMode,
+    status: room.timerStatus,
+    remainingMs: room.timerRemainingMs,
+    endsAt: room.timerEndsAt?.getTime() ?? null,
+  }
+}
+
 function toRoomView(room: Room, members: Member[], now: Date): RoomView {
   return {
     code: room.code,
-    timer: {
-      mode: room.timerMode,
-      status: room.timerStatus,
-      remainingMs: room.timerRemainingMs,
-      endsAt: room.timerEndsAt?.getTime() ?? null,
-    },
+    // A focus that ended since the last message is shown as the break it has
+    // become. Nothing is saved here: the next action saves it (see roomHub.ts).
+    timer: advanceIfFinished(storedTimer(room), now.getTime()),
     members: members.map((member) => ({ id: member.id, nickname: member.nickname })),
     expiresAt: room.expiresAt.getTime(),
     serverNow: now.getTime(),

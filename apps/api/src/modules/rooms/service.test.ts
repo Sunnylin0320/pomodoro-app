@@ -126,3 +126,18 @@ describe('getRoom', () => {
     }
   })
 })
+
+describe('the room timer', () => {
+  it('shows a focus that has run out as the break it has become', async () => {
+    const host = await createRoom(db, { nickname: 'Sunny' }, now)
+    await db
+      .update(rooms)
+      .set({ timerStatus: 'running', timerEndsAt: later(DURATIONS_MS.focus), timerRemainingMs: DURATIONS_MS.focus })
+
+    const during = await getRoom(db, host.code, host.memberToken, later(60_000))
+    const after = await getRoom(db, host.code, host.memberToken, later(DURATIONS_MS.focus + 60_000))
+
+    expect(during.timer).toMatchObject({ mode: 'focus', status: 'running' })
+    expect(after.timer).toEqual({ mode: 'break', status: 'idle', remainingMs: DURATIONS_MS.break, endsAt: null })
+  })
+})

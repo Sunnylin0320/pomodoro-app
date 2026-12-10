@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  advanceIfFinished,
   createTimer,
   DURATIONS_MS,
   getProgress,
@@ -117,5 +118,24 @@ describe('nextMode', () => {
   it('alternates between focus and break', () => {
     expect(nextMode('focus')).toBe('break')
     expect(nextMode('break')).toBe('focus')
+  })
+})
+
+describe('advanceIfFinished', () => {
+  it('turns a finished focus into an idle break, however late it is asked', () => {
+    const running = start(createTimer('focus'), 0)
+
+    expect(advanceIfFinished(running, 25 * MINUTE)).toEqual(createTimer('break'))
+    expect(advanceIfFinished(running, 90 * MINUTE)).toEqual(createTimer('break'))
+  })
+
+  it('leaves a timer with time left, a paused one, and an idle one alone', () => {
+    const running = start(createTimer('focus'), 0)
+    const paused = pause(running, MINUTE)
+    const idle = createTimer('break')
+
+    expect(advanceIfFinished(running, 24 * MINUTE)).toBe(running)
+    expect(advanceIfFinished(paused, 90 * MINUTE)).toBe(paused)
+    expect(advanceIfFinished(idle, 90 * MINUTE)).toBe(idle)
   })
 })

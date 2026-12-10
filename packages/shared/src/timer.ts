@@ -80,3 +80,17 @@ export function getProgress(state: TimerState, now: number): number {
 export function nextMode(mode: Mode): Mode {
   return mode === 'focus' ? 'break' : 'focus'
 }
+
+/**
+ * A running timer whose time is up becomes the next mode, idle, waiting for
+ * someone to start it. Otherwise the state is returned unchanged.
+ *
+ * Duo mode calls this whenever it reads or changes a room. Nothing on the
+ * server runs while a room waits (Lambda stops between messages), so the
+ * switch happens lazily, the next time anyone looks: since `endsAt` is
+ * stored, the answer is the same however late that is.
+ */
+export function advanceIfFinished(state: TimerState, now: number): TimerState {
+  if (state.status === 'running' && isFinished(state, now)) return createTimer(nextMode(state.mode))
+  return state
+}
