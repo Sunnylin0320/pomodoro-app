@@ -896,11 +896,11 @@ same countdown, whatever their device clocks say.
   - A room holds at most two members. Once the second person is in, the room
     is closed to everyone else, so a code is only worth guessing in the
     minutes between creating a room and the partner joining.
-  - A room nobody has joined expires after 30 minutes **(proposed)**; any room
-    expires when it is empty or after 24 hours.
-  - Failed joins are rate limited per IP address and **across the whole site**
+  - Nobody can join after the first 30 minutes; any room expires after 24
+    hours (and, from 5-3, when it is empty).
+  - Joins are rate limited per IP address and **across the whole site**
     (see [Rate limiting](#rate-limiting)). The IP can be faked, but the
-    site-wide limit cannot: at 300 failed joins an hour, one open room has
+    site-wide limit cannot: at 300 joins an hour, one open room has
     about a 0.03% chance an hour of being found.
 
 ### Input validation
@@ -916,8 +916,10 @@ same countdown, whatever their device clocks say.
 | `POST /api/auth/login` | Email address | 10 per 15 minutes |
 | `POST /api/auth/signup` | IP address | 5 per hour |
 | `POST /api/auth/signup` | Whole site | 100 per hour |
-| `POST /api/rooms/{code}/join`, failed | IP address | 10 per minute **(phase 5, proposed)** |
-| `POST /api/rooms/{code}/join`, failed | Whole site | 300 per hour **(phase 5, proposed)** |
+| `POST /api/rooms/{code}/join` | IP address | 10 per minute |
+| `POST /api/rooms/{code}/join` | Whole site | 300 per hour |
+| `POST /api/rooms` | IP address | 10 per hour |
+| `POST /api/rooms` | Whole site | 300 per hour |
 
 A refused request gets `429 Too Many Requests` with a `Retry-After` header.
 

@@ -37,6 +37,20 @@ export const SIGNUP_PER_IP: RateLimitRule = { name: 'signup-ip', limit: 5, windo
 export const SIGNUP_TOTAL: RateLimitRule = { name: 'signup-all', limit: 100, windowMs: HOUR_MS }
 
 /**
+ * Room joins per IP address, and across the whole site. A room code is only
+ * 6 digits, so these are what keep guessing useless: at 300 tries an hour,
+ * finding one open room among a million codes takes years. Every join is
+ * counted, not only failed ones: a real join happens once per room, so it
+ * barely uses the limit, and nobody can learn anything by staying under it.
+ */
+export const ROOM_JOIN_PER_IP: RateLimitRule = { name: 'room-join-ip', limit: 10, windowMs: MINUTE_MS }
+export const ROOM_JOIN_TOTAL: RateLimitRule = { name: 'room-join-all', limit: 300, windowMs: HOUR_MS }
+
+/** New rooms per IP address, and across the whole site, so nobody can fill the table. */
+export const ROOM_CREATE_PER_IP: RateLimitRule = { name: 'room-create-ip', limit: 10, windowMs: HOUR_MS }
+export const ROOM_CREATE_TOTAL: RateLimitRule = { name: 'room-create-all', limit: 300, windowMs: HOUR_MS }
+
+/**
  * Counts one attempt for `subject` (an email, an IP address, or "all"), and
  * throws a 429 error if that is more than the rule allows.
  */
