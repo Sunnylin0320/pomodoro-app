@@ -12,6 +12,7 @@ describe('handleMessage', () => {
     expect(result).toEqual({
       kind: 'state',
       changed: true,
+      to: 'room',
       timer: { mode: 'focus', status: 'running', remainingMs: DURATIONS_MS.focus, endsAt: 1000 + DURATIONS_MS.focus },
     })
   })
@@ -53,7 +54,7 @@ describe('handleMessage', () => {
   it('still answers, with nothing to save, when an action changes nothing', () => {
     const idle = createTimer('focus')
 
-    expect(handleMessage(idle, send('pause'), 0)).toEqual({ kind: 'state', timer: idle, changed: false })
+    expect(handleMessage(idle, send('pause'), 0)).toEqual({ kind: 'state', timer: idle, changed: false, to: 'sender' })
   })
 
   it('saves a timer that only finished, even if the action itself does nothing', () => {
@@ -77,5 +78,19 @@ describe('handleMessage', () => {
     ['too long', JSON.stringify({ type: 'start', padding: 'x'.repeat(2000) })],
   ])('answers the sender with an error for %s', (_, raw) => {
     expect(handleMessage(createTimer(), raw, 0)).toMatchObject({ kind: 'error', code: 'INVALID_MESSAGE' })
+  })
+})
+
+describe('sync', () => {
+  it('answers with the state, saving only a timer that finished meanwhile', () => {
+    const idle = createTimer('focus')
+    const running = start(createTimer('focus'), 0)
+
+    expect(handleMessage(idle, send('sync'), 0)).toEqual({ kind: 'state', timer: idle, changed: false, to: 'sender' })
+    expect(handleMessage(running, send('sync'), 30 * MINUTE)).toMatchObject({
+      changed: true,
+      to: 'room',
+      timer: createTimer('break'),
+    })
   })
 })

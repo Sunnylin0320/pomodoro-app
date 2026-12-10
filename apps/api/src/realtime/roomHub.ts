@@ -20,8 +20,11 @@ import {
 } from '@pomodoro/shared'
 
 export type HubResult =
-  /** Save `timer` if `changed`, then send the room's state to every member. */
-  | { kind: 'state'; timer: TimerState; changed: boolean }
+  /**
+   * Save `timer` if `changed`, then send the room's state to `to`: everyone,
+   * or only the sender when nothing changed that the others need to see.
+   */
+  | { kind: 'state'; timer: TimerState; changed: boolean; to: 'room' | 'sender' }
   /** Nothing to save or send (a ping). */
   | { kind: 'none' }
   /** Send this back to the sender only. */
@@ -57,9 +60,10 @@ export function handleMessage(timer: TimerState, raw: string, now: number): HubR
   // A focus that ended while nobody was looking becomes a break first, so
   // "start" after the bell starts the break, as it would on one device.
   const settled = advanceIfFinished(timer, now)
-  const next = ACTIONS[message.type](settled, now)
+  const next = message.type === 'sync' ? settled : ACTIONS[message.type](settled, now)
   // The timer functions return the same object when nothing happens (pause
   // while idle), so comparing references says whether there is anything to save.
   // The state is still sent: a client that pressed a button gets an answer.
-  return { kind: 'state', timer: next, changed: next !== timer }
+  const changed = next !== timer
+  return { kind: 'state', timer: next, changed, to: changed ? 'room' : 'sender' }
 }

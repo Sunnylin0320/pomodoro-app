@@ -58,7 +58,7 @@ export function storedTimer(room: Room): TimerState {
   }
 }
 
-function toRoomView(room: Room, members: Member[], now: Date): RoomView {
+export function toRoomView(room: Room, members: Member[], now: Date): RoomView {
   return {
     code: room.code,
     // A focus that ended since the last message is shown as the break it has
@@ -161,15 +161,19 @@ async function findMember(db: Database, code: string, memberToken: string, now: 
   return found
 }
 
+/** A room's members, first to join first. */
+export function listMembers(db: Database, roomId: string): Promise<Member[]> {
+  return db
+    .select()
+    .from(roomMembers)
+    .where(eq(roomMembers.roomId, roomId))
+    .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
+}
+
 /** A room as one of its members sees it. */
 export async function getRoom(db: Database, code: string, memberToken: string, now = new Date()): Promise<RoomView> {
   const { room } = await findMember(db, code, memberToken, now)
-  const members = await db
-    .select()
-    .from(roomMembers)
-    .where(eq(roomMembers.roomId, room.id))
-    .orderBy(asc(roomMembers.joinedAt), asc(roomMembers.id))
-  return toRoomView(room, members, now)
+  return toRoomView(room, await listMembers(db, room.id), now)
 }
 
 /**

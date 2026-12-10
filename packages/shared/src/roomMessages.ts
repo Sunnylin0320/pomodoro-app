@@ -15,6 +15,9 @@ export type TimerAction = (typeof TIMER_ACTIONS)[number]
 
 export const ClientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.enum(TIMER_ACTIONS) }),
+  // Asks for the room's state. Sent right after the socket opens: the server
+  // cannot send on a socket before its connection is complete.
+  z.object({ type: z.literal('sync') }),
   // Keeps the socket open: API Gateway closes one after 10 idle minutes.
   z.object({ type: z.literal('ping') }),
 ])
