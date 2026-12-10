@@ -1,11 +1,12 @@
-# Deploys the API to AWS Lambda when a push to main changes it.
+# Deploys the API to AWS Lambda when a push to main changes it: the HTTP API
+# (a container image) and the room WebSocket Lambda (a zip bundled by esbuild).
 #
 # No AWS keys are stored in GitHub. The deploy job asks GitHub for a
 # short-lived OIDC token, which proves "this is the main branch of this
 # repository", and trades it with AWS for temporary credentials of one IAM
 # role. That role can only push to the pomodoro-api ECR repository and update
-# the pomodoro-api function. It cannot read the database password in
-# Parameter Store: the function reads that itself, with its own role.
+# the pomodoro-api and pomodoro-ws functions. It cannot read the database
+# password in Parameter Store: each function reads that itself, with its own role.
 name: Deploy API
 
 on:
@@ -35,6 +36,9 @@ env:
   AWS_REGION: eu-west-2
   REPOSITORY: pomodoro-api
   FUNCTION: pomodoro-api
+  WS_FUNCTION: pomodoro-ws
+  # Not a secret: browsers connect to it.
+  WS_URL: wss://m41mphuo51.execute-api.eu-west-2.amazonaws.com/production
 
 jobs:
   test:
@@ -126,3 +130,35 @@ jobs:
           url=$(aws lambda get-function-url-config --function-name "$FUNCTION" --query FunctionUrl --output text)
           # The first request starts a fresh copy of the function, so allow for a slow start.
           curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 30 "${url}api/health"
+
+      # The room Lambda runs on AWS's Node.js runtime from a zip, not from the
+      # image, so it is built here with esbuild (see apps/api/build-ws.mjs).
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Bundle the room Lambda
+        run: |
+          npm ci
+          npm run build:ws -w @pomodoro/api
+          cd apps/api/dist/ws && zip -q -X function.zip index.mjs
+
+      - name: Update the room Lambda
+        run: |
+          aws lambda update-function-code --function-name "$WS_FUNCTION" \
+            --zip-file fileb://apps/api/dist/ws/function.zip --query LastUpdateStatus --output text
+          aws lambda wait function-updated-v2 --function-name "$WS_FUNCTION"
+
+      - name: Check that the room Lambda answers
+        run: |
+          # A made-up ticket must be refused with 401. That answer comes from
+          # the new code after it asked the database, so a 401 means the
+          # function starts, reads its secret, and reaches the database.
+          url="https://${WS_URL#wss://}?ticket=not-a-real-ticket"
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 30 --retry 2 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$url")
+          echo "The room WebSocket answered $status."
+          test "$status" = 401

@@ -225,9 +225,10 @@ HTTPS; use `npm run dev:api` to try accounts locally.
 - **API:** a push to `main` that changes the API runs
   [`deploy-api.yml`](.github/workflows/deploy-api.yml). It tests the API, builds
   the arm64 image, pushes it to Amazon ECR tagged with the commit, points the
-  Lambda function at it, and checks `/api/health`. GitHub holds no AWS keys:
-  the workflow signs in to AWS with GitHub's OIDC token, as a role that may
-  only push this image and update this function.
+  Lambda function at it, and checks `/api/health`. The same run bundles the
+  room WebSocket Lambda with esbuild and uploads it as a zip. GitHub holds no
+  AWS keys: the workflow signs in to AWS with GitHub's OIDC token, as a role
+  that may only push this image and update these two functions.
 
 ## Project structure
 
