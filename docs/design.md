@@ -161,7 +161,7 @@ them.
 | FR-25 | Another person can join the room with the link or code, also without logging in. A room holds at most two people. |
 | FR-26 | Both members see the same countdown, in sync. |
 | FR-27 | Either member can start, pause, reset, or skip the shared timer. |
-| FR-28 | Each member sees the other's status: focusing, on a break, or away. |
+| FR-28 | Each member sees whether the other is here or away. (Built as online or away: the timer is shared, so "focusing" or "on a break" is always the same for both and needs no status of its own.) |
 | FR-29 | The scene shows two pandas, one for each member. |
 | FR-30 | The real-time connection opens only while in a room and closes when the user leaves. |
 | FR-36 | Each member's finished sessions are recorded by their own app, the same way as solo: to their account if logged in, otherwise on their device. The room holds no one's history. |
@@ -275,7 +275,7 @@ second fit easily in Lambda, and nothing needs to run between requests.
 | 3 | PostgreSQL on Neon | Managed database, free tier |
 | 3 | Argon2id | Password hashing |
 | 3 | Supertest | HTTP tests for the Express API |
-| 5 | React Router **(proposed)** | Invite links to a room. Phase 3 used dialogs instead: login and sign-up open over the timer, so a running session is never left |
+| 5 | ~~React Router~~ **not needed** | Invite links are `/?room=482916`: the app reads the code with `URLSearchParams`, opens the room dialog, and clears the address bar with `history.replaceState`. One screen still needs no router |
 | 4 | Docker | Package the backend as a container image |
 | 4 | AWS Lambda + Lambda Web Adapter | Run the Express container per request, with no server to manage |
 | 4 | Lambda function URL | The backend's HTTPS endpoint, with no API gateway in front |
@@ -291,6 +291,7 @@ second fit easily in Lambda, and nothing needs to run between requests.
 | 6 | pino **(proposed)** | Structured JSON logs |
 | 5 | API Gateway WebSocket API | Hold duo mode connections and call Lambda for each message |
 | 5 | `ws` | A local WebSocket server for development only |
+| 5 | esbuild | Bundles the room Lambda into one ESM file for AWS's Node.js 24 runtime |
 | 6 | Playwright | End-to-end tests, including two-tab duo mode |
 | 6 | Terraform | Infrastructure as code |
 | 6 | Sentry | Error tracking for frontend and backend |
@@ -366,7 +367,7 @@ flowchart LR
     Repo -->|"auto deploy"| Vercel
     Actions -->|"image"| Registry
     Registry -->|"deploy"| API
-    Registry -->|"deploy"| WSL
+    Actions -->|"zip (esbuild)"| WSL
 ```
 
 How it fits together:
@@ -384,6 +385,10 @@ How it fits together:
   Because the socket goes to a different domain, the auth cookie is not sent.
   Instead, the client first gets a short-lived ticket over REST, then opens the
   socket with it.
+- **Two Lambdas, two packages.** The API is a container image from ECR. The
+  room Lambda is a plain Node.js handler bundled by esbuild and uploaded as a
+  zip, because Lambda Web Adapter does not handle API Gateway's WebSocket
+  events. Both are built from the same TypeScript.
 - **API Gateway holds the sockets, Lambda holds no state.** For each connect,
   message, and disconnect, API Gateway invokes a small room Lambda. It saves
   the connection id in the database, applies the timer action, and sends the
@@ -542,10 +547,10 @@ both the REST API and the WebSocket server.
 ```mermaid
 erDiagram
     USER ||--o{ FOCUS_SESSION : records
-    USER |o--o{ ROOM_MEMBER : "is, if logged in"
     ROOM ||--|{ ROOM_MEMBER : has
     ROOM ||--o{ ROOM_CONNECTION : "is open in"
-    ROOM |o--o{ FOCUS_SESSION : "hosts"
+    ROOM_MEMBER ||--o{ ROOM_CONNECTION : "has open"
+    ROOM_MEMBER ||--o{ WS_TICKET : "asks for"
     USER ||--o{ FRIENDSHIP : requests
     USER ||--o{ FRIENDSHIP : receives
     FRIENDSHIP ||--o{ SHARED_GOAL : sets
@@ -563,7 +568,6 @@ erDiagram
     FOCUS_SESSION {
         uuid id PK
         uuid user_id FK
-        uuid room_id FK "null when solo"
         string task_name
         timestamp started_at
         int planned_seconds
@@ -574,25 +578,28 @@ erDiagram
 
     ROOM {
         uuid id PK
-        string invite_code UK
-        string status "waiting, active, ended"
+        string code UK "6 digits, among open rooms"
         string timer_mode "focus or break"
         string timer_status "idle, running, paused"
-        bigint timer_remaining_ms
+        int timer_remaining_ms
         timestamp timer_ends_at
+        timestamp join_before "created + 30 minutes"
+        timestamp expires_at "created + 24 hours"
         timestamp created_at
-        timestamp expires_at
     }
 
     ROOM_MEMBER {
         uuid id PK
         uuid room_id FK
-        uuid user_id FK "null when not logged in"
         string nickname
-        string token_hash "proves membership"
-        string presence "focusing, break, away"
+        string token_hash UK "proves membership"
         timestamp joined_at
-        timestamp left_at
+    }
+
+    WS_TICKET {
+        string id PK "hash of the ticket"
+        uuid member_id FK
+        timestamp expires_at "a minute"
     }
 
     ROOM_CONNECTION {
@@ -625,10 +632,19 @@ Notes:
   which was dropped (2026-12-09). Deleting a user still deletes their sessions
   (`ON DELETE CASCADE`).
 - **A room is joined by code, not by account** (2026-12-07). A member is a
-  row of its own: a nickname, and the user id only if they are logged in.
-  Joining returns a random member token, stored as a hash like login
-  sessions, which proves membership when asking for a WebSocket ticket. The
-  room keeps only the shared timer, never anyone's history.
+  row of its own with a nickname. Joining returns a random member token,
+  stored as a hash like login sessions, which proves membership when asking
+  for a WebSocket ticket. The room keeps only the shared timer, never anyone's
+  history.
+- **Planned, not built (phase 5):** `room_members.user_id`,
+  `focus_sessions.room_id`, a room `status`, and `left_at`. Each member's own
+  app saves their sessions, so the room never needed to know who is logged in;
+  a room ends by expiring, so it needs no status. They can come back with
+  friends in phase 6.
+- **Presence is not stored.** A member is online while they have a row in
+  `room_connections`, so there is nothing to keep in step.
+- **Expired rooms are deleted when a new room is made**, with no scheduler.
+  Members, tickets, and connections go with them (`ON DELETE CASCADE`).
 - **The room timer columns mirror `TimerState`** from `timer.ts`. The server
   stores the end timestamp, so a member who reconnects gets the correct
   remaining time. Lambda keeps nothing in memory between messages.
@@ -640,7 +656,7 @@ Notes:
   The web app converts between its own shape (end time, milliseconds) and the
   API's (start time, seconds) in one place, `history/convert.ts`.
 - **Indexes:** `focus_session (user_id, started_at)` for history and stats,
-  unique `room (invite_code)`.
+  unique `room (code)`, `room_connections (room_id)` for broadcasts.
 - **Times** are stored as `timestamptz` in UTC. The API sends timestamps as
   milliseconds since the Unix epoch, matching JavaScript's `Date.now()`.
 - `FRIENDSHIP` and `SHARED_GOAL` are phase 6.
@@ -687,7 +703,7 @@ Notes:
 | POST | `/api/rooms/{code}/join` | Join a room with a nickname, returns a member token. No login needed. | 5 |
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
 | POST | `/api/rooms/{code}/ws-ticket` | Short-lived ticket to open the WebSocket, for a member token | 5 |
-| WS | `wss://{api-gateway-domain}/?ticket=…` | Real-time timer sync. The ticket names the room. | 5 |
+| WS | `wss://{api-id}.execute-api.eu-west-2.amazonaws.com/production?ticket=…` | Real-time timer sync. The ticket names the room. | 5 |
 | GET | `/api/health` | Health check | 3 |
 
 ### Example: save a focus session
@@ -732,18 +748,24 @@ Response `201 Created` (or `200 OK` for a repeat):
 
 | Direction | Type | Payload |
 |---|---|---|
-| Client → server | `start`, `pause`, `reset`, `skip` | none |
-| Client → server | `presence` | `focusing`, `break`, or `away` |
+| Client → server | `start`, `pause`, `reset`, `skip` | none. Goes to everyone in the room. |
+| Client → server | `sync` | none. Asks for the room state, for the sender only. Sent once the socket opens. |
 | Client → server | `ping` | none. Sent every 5 minutes, because API Gateway closes a socket after 10 idle minutes. |
-| Server → client | `state` | Room timer state, member list, and `serverNow` |
-| Server → client | `error` | `code` and `message` |
+| Server → client | `state` | Room timer state, members (each with `online`), and `serverNow` |
+| Server → client | `error` | `code` and `message`, for the sender only |
+
+Messages over 1 KB are refused. Presence needs no message: the server sends a
+new `state` when a socket connects, closes, or turns out to be gone.
 
 The server is the source of truth. Clients send intents, the room Lambda
 applies them with the same pure timer functions from `packages/shared`, saves
 the result, and broadcasts the new state to every member.
 
-API Gateway closes every socket after 2 hours, even an active one. The client
-reconnects with a new ticket, and reads the room state back.
+API Gateway closes every socket after 2 hours, even an active one, and phones
+drop sockets when they sleep. The client reconnects after 1, 2, 4… up to 30
+seconds (at once when the page comes back into view or online), with a new
+ticket each time, and reads the room state back with `sync`. A ticket request
+answered with 404 means the room has closed, and the app goes back to solo.
 
 ## 12. Key flows
 
@@ -841,7 +863,12 @@ sequenceDiagram
     A->>GW: Open socket with the ticket
     GW->>RL: $connect
     RL->>DB: Use up the ticket, save the connection id
-    Note over B,GW: The partner connects the same way
+    Note over A,GW: API Gateway cannot send before $connect completes
+    A->>GW: { type: "sync" }
+    GW->>RL: Message
+    RL->>GW: State, for the host's socket only
+    GW-->>A: { type: "state", serverNow, ... }
+    Note over B,GW: The partner connects the same way, and the host hears they are online
     A->>GW: { type: "start" }
     GW->>RL: Message
     RL->>DB: Save timer state with endsAt
@@ -852,10 +879,15 @@ sequenceDiagram
     Note over A,B: Each client corrects for clock offset using serverNow
     B->>GW: Closes the socket
     GW->>RL: $disconnect
-    RL->>DB: Delete the connection, mark the partner away
+    RL->>DB: Delete the connection (the partner is now away)
     RL->>GW: Send state to the host
     Note over RL: Nothing keeps running between messages
 ```
+
+**Time is up, with no message.** Both clients know `endsAt`, so each one
+chimes and saves its own session on time, even while reconnecting. The server
+settles a finished timer the next time it reads or changes the room
+(`advanceIfFinished`), so nothing has to run when the time is up.
 
 **Clock offset.** Two devices' clocks can differ by seconds. Each `state`
 message includes `serverNow`. The client stores
@@ -1161,6 +1193,14 @@ say whether this account gets them, so the estimates assume it does not.
 | Vercel's rewrite caching is off for `/api` | Projects created after 2026-04-06 cache rewrite responses by `Cache-Control`. API answers differ per user, so none may be cached. |
 | Rate limit counters in PostgreSQL; logins counted by email | Lambda's copies share no memory and restart at any time. The IP address can be faked by calling the function URL directly, but the email being guessed cannot. |
 | Migrations run by hand before the deploy, adding only (expand, then deploy) | The running version ignores new tables, and GitHub never needs the database password. |
+| A finished room session is settled when the room is next read or changed (2026-12-10) | Lambda runs only per event, so nothing could wait 25 minutes. Storing `endsAt` makes the answer the same whenever it is asked. No EventBridge schedule to create, cancel, and pay for. |
+| The room Lambda is a zip on the Node.js runtime, bundled by esbuild (2026-12-10) | Lambda Web Adapter does not handle WebSocket events. The zip is the documented way, starts fast, and gets its own IAM role: only it may send to sockets. |
+| Room logic returns what to send, and sends nothing itself | `roomHub` (pure) and `roomEvents` (database) run behind API Gateway and the local `ws` server alike, and are tested with PGlite, no AWS mocks. |
+| Clients send intents and wait for the server's state | Showing a guess first could leave two screens disagreeing. The answer takes about a tenth of a second. |
+| Two clicks at once are applied one after the other (`SELECT … FOR UPDATE`) | Both start the same countdown instead of two different ones. |
+| Presence comes from open sockets, not a column | Nothing to keep in step. A socket found gone when sending also counts, because `$disconnect` can come late after a phone sleeps. |
+| Invite links use `?room=`, with no router (2026-12-10) | One screen with dialogs still needs no routing library (YAGNI). |
+| Room membership is kept in localStorage, not sessionStorage | On a phone, a closed tab loses sessionStorage, and a full room cannot be joined again. Trying it on one computer needs a private window. |
 
 ## 19. Open decisions and risks
 
@@ -1168,20 +1208,22 @@ say whether this account gets them, so the estimates assume it does not.
 
 | Topic | Options | Leaning | Decide in |
 |---|---|---|---|
-| Page routing | React Router or a simpler hand-written router | React Router, for invite links | Phase 5 (phase 3 used dialogs instead) |
 | Infrastructure as code | Keep the documented CLI commands, or Terraform | Terraform | Phase 6 |
 
 Decided in phase 4 (see [Key design decisions](#18-key-design-decisions)):
 Lambda Web Adapter over Web Functions, 512 MB of memory (cold start about 3
 seconds, including Parameter Store and the database), rate limit counters in
 PostgreSQL, infrastructure set up with the AWS CLI, and no guest trial.
+Decided in phase 5: no router (invite links use `?room=`), a zip room Lambda,
+and lazy settling instead of a scheduler.
 
 ### Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
 | AWS is new to us, and has more moving parts than Cloud Run | Phases 4–5 take longer | Set up one piece at a time and test each; cut scope as below |
-| Every WebSocket message opens a database connection from a fresh Lambda | Slow messages, or too many connections | Use Neon's connection pooler, and reuse the connection while a Lambda stays warm |
+| Every WebSocket message opens a database connection from a fresh Lambda | Slow messages, or too many connections | Use Neon's connection pooler, and reuse the connection while a Lambda stays warm. Measured: 30–65 ms per message once warm |
+| `$disconnect` can arrive minutes late after a phone sleeps | The partner shows as online for a while | A socket found gone when sending is removed at once; acceptable for two people |
 | Cold starts make the first visit feel slow | Visitors may leave | Loading screen; the solo timer works without the API |
 | The client IP can be faked by calling the function URL directly | Limits by IP can be dodged | Logins are limited by email, and every limit by IP has a site-wide one beside it |
 | Free tier terms change | Unexpected limits or costs | Re-check official pages before each deploy phase; budget alerts |
@@ -1195,8 +1237,8 @@ PostgreSQL, infrastructure set up with the AWS CLI, and no guest trial.
 | 2 | PWA: install, offline, update prompt, "time is up" card | 2026-11-28 (done 2026-11-30) |
 | 3 | Monorepo, Express API, PostgreSQL, accounts, stats, offline sync, timer restore | 2026-12-01 (done 2026-12-07) |
 | 4 | Docker, AWS Lambda, ECR, Parameter Store, deploy with OIDC, rate limiting (guest trial dropped) | 2026-12-03 (done 2026-12-09) |
-| 5 | Duo mode with API Gateway WebSocket, joined by a 6-digit room code | 2026-12-11 (next) |
-| 6 | Friends, shared goals, Playwright, Terraform, Sentry | After phase 5 |
+| 5 | Duo mode with API Gateway WebSocket, joined by a 6-digit room code; two pandas and presence | 2026-12-11 (done 2026-12-10) |
+| 6 | Friends, shared goals, Playwright, Terraform, Sentry | Next |
 
 ## 21. References
 

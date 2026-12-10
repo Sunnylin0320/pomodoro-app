@@ -54,6 +54,20 @@ on this device. With it:
 On the live demo, Vercel passes `/api` on to the API on AWS Lambda, so the app
 and the API share one origin and the login cookie is a first-party cookie.
 
+### Focus together (duo mode)
+
+No account needed, for either person.
+
+- Press "Focus together", create a room, and share its 6-digit code or invite
+  link (`/?room=482916`). A room takes two people and then nobody else
+- One shared timer: either person can start, pause, reset, or skip, and both
+  screens change at once
+- Two pandas on the grass, in the same pose. If your partner's app goes away
+  (closed, or a phone asleep), their panda fades and their name says "away"
+- When a session ends, each person's own app chimes and saves it, to their
+  account or their device, as when focusing alone. The room keeps no one's history
+- Drops are expected: the app reconnects by itself and catches up
+
 ## Tech stack
 
 | Tool | Why |
@@ -68,6 +82,8 @@ and the API share one origin and the login cookie is a first-party cookie.
 | PGlite | PostgreSQL compiled to WebAssembly, so API tests run against a real database with no server |
 | Docker + Lambda Web Adapter | One container image for the API; the adapter lets the plain Express server run on AWS Lambda |
 | AWS: Lambda, ECR, Parameter Store, Budgets | The API in London, scaling to zero; a few cents a month |
+| AWS API Gateway WebSocket API | Holds the duo mode sockets, so no server has to stay running |
+| esbuild | Bundles the room Lambda into one file for AWS's Node.js runtime |
 | GitHub Actions + OIDC | Tests, builds, and deploys the API with no AWS key stored in GitHub |
 | vite-plugin-pwa (Workbox) | Generates the web app manifest and a service worker that caches the app for offline use |
 | Vercel | Free hosting; every push to `main` deploys |
@@ -75,6 +91,52 @@ and the API share one origin and the login cookie is a first-party cookie.
 The scene and the chime use no image or sound files: the scene is hand-written
 SVG, and the chime is synthesized with the Web Audio API. The only images are
 the app icons, generated from the SVG favicon.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser or installed app"]
+        App["React app"]
+    end
+
+    subgraph Vercel
+        Static["Static files"]
+        Rewrite["/api rewrite"]
+    end
+
+    subgraph AWS["AWS, London (eu-west-2)"]
+        API["API Lambda<br/>Express in a container"]
+        WS["API Gateway<br/>WebSocket API"]
+        Room["Room Lambda<br/>Node.js, zip"]
+        Params["Parameter Store"]
+    end
+
+    DB[("Neon PostgreSQL")]
+
+    App --> Static
+    App -->|"REST, same origin"| Rewrite --> API
+    App <-->|"WebSocket, in a room"| WS
+    WS -->|"connect, message, disconnect"| Room
+    Room -->|"send to sockets"| WS
+    API --> DB
+    Room --> DB
+    Params -.->|"database URL"| API
+    Params -.->|"database URL"| Room
+```
+
+What happens when one person presses Start in a room:
+
+1. The app sends `{"type":"start"}` over the room's WebSocket to API Gateway.
+2. API Gateway calls the room Lambda with that message.
+3. The room Lambda locks the room's row, applies "start" with the same pure
+   timer functions the app uses, and saves the new end time.
+4. It reads the room's open sockets and sends the new state to each, through
+   API Gateway.
+5. Both apps count down to the same end time, corrected for their own clocks.
+
+Before that, each app asked the API for a one-time ticket and opened the
+socket with it (see below).
 
 ## Design decisions
 
@@ -163,14 +225,53 @@ does not support, so the build turns them off. Images are tagged with the commit
 ECR refuses to overwrite a tag, so rolling back is pointing Lambda at an older
 tag.
 
+**A session ends with no scheduler.** Lambda only runs while it handles an
+event, so nothing on the server waits 25 minutes to end a session. The room
+stores when the session ends, and every read or action first settles a timer
+whose end has passed (`advanceIfFinished`). Both apps know the end time too, so
+each one chimes on time by itself, even while reconnecting.
+
+**WebSocket tickets.** A browser cannot put an `Authorization` header on a
+WebSocket, so the token would have to go in the URL, where logs keep it.
+Instead the app trades its room token for a ticket over REST, and opens the
+socket with that. A ticket works once (it is deleted with `DELETE … RETURNING`
+as it is used) and only for a minute.
+
+**One codebase, two ways to ship it.** The HTTP API is a container image with
+Lambda Web Adapter. That adapter does not handle API Gateway's WebSocket
+events, so the room Lambda is a plain Node.js handler, bundled by esbuild into
+one file. Both use the same TypeScript: the timer logic, the database schema,
+and the room code. Each has its own IAM role, and only the room Lambda may send
+to sockets.
+
+**The room logic knows nothing about sockets.** `roomHub` decides what an
+action does to the timer; `roomEvents` reads and writes the database and returns
+"send this to these sockets". Only the outer layer sends. So the same code runs
+behind API Gateway and behind a small local `ws` server for development, and the
+tests need neither AWS nor a network.
+
+**Two phones, one countdown.** Phone clocks can be seconds apart. Every room
+state carries the server's clock, so each app keeps the difference and counts
+down in server time. The buttons only send; the screen changes when the
+server's answer arrives, so the two screens never show different guesses.
+
+**Presence needs no table.** A member is online if they have a socket open, and
+open sockets are already in `room_connections`. When a socket closes, or turns
+out to be gone when the server sends to it, the partner is told.
+
+**A 6-digit code, made safe enough.** A short number is easy to type and say
+out loud, but there are only a million. So a room closes to new members once two
+are in or after 30 minutes, codes come from `crypto.randomInt`, and failed joins
+are rate limited per IP and for the whole site.
+
 **No system notifications, on purpose.** I built system notifications, then
 removed them. The chime already covers "time is up", a permission prompt adds
 friction, and phones pause web apps in the background, so a reliable
 notification would need Web Push from a server. A card inside the app does the
 job with no permission at all.
 
-The full design, including the plans for accounts and two-person rooms, is in
-[docs/design.md](docs/design.md).
+The full design, with the requirements, data model, API, and the reasons
+behind each choice, is in [docs/design.md](docs/design.md).
 
 ## Run it locally
 
@@ -182,6 +283,7 @@ step for it.
 npm install         # installs every workspace
 npm run dev         # http://localhost:5173
 npm run dev:api     # http://localhost:3000/api/health
+npm run dev:ws      # ws://localhost:8081, a local stand-in for API Gateway (duo mode)
 npm test            # Vitest in watch mode, all workspaces
 npm run lint        # oxlint
 npm run typecheck   # type-check the API and the shared package
@@ -201,6 +303,10 @@ npm run db:generate -w @pomodoro/api   # after changing src/db/schema.ts: write 
 To try accounts, run `npm run dev` and `npm run dev:api` together: the web
 app's dev server passes `/api` on to the API, so both share one origin and the
 login cookie just works.
+
+To try duo mode, also run `npm run dev:ws`, then open the app in a normal
+window and a private one (tabs of one window share `localStorage`, so they
+count as one person). Create a room in one and join it from the other.
 
 In development, a "Scene preview" panel lets you move through every scene
 without waiting for the timer.
@@ -240,27 +346,31 @@ apps/web/src/           The React app
 ├── api/                API client: JSON, the login cookie, one error type
 ├── auth/               Who is logged in; form error messages
 ├── timer/              useTimer hook, tab title, saving and restoring the timer
+├── rooms/              Duo mode: room calls, the reconnecting socket, the room timer hook
 ├── scene/              The SVG scene: sky, panda, cheeseburger, bamboo
 ├── history/            Focus sessions: localStorage, the outbox, sync with the API
 ├── stats/              Stats API call and the chart's bar sizes
 ├── sound/              The Web Audio chime
 ├── finish/             What the "time is up" card says
 ├── pwa/                Update prompt: when to offer a new version
-└── components/         Timer controls, today's history, stats chart, account dialog, prompts
+└── components/         Timer controls, today's history, stats chart, account and room dialogs, prompts
 
 apps/api/src/           The Express API
 ├── app.ts              Middleware and routes, without starting a server
 ├── server.ts           Starts the API on a port
 ├── config/env.ts       Environment variables, checked with Zod at startup
-├── db/                 Drizzle schema (users, user_sessions, focus_sessions) and the pool
+├── db/                 Drizzle schema (users, sessions, focus sessions, rooms, sockets) and the pool
 ├── lib/                Passwords, login sessions, cookies, request validation
 ├── middleware/         Errors in one shape, requireAuth, the Origin check
-└── modules/            auth, focus-sessions, stats: routes and services, with tests
+├── modules/            auth, focus-sessions, stats, rooms: routes and services, with tests
+└── realtime/           Duo mode sockets: roomHub (timer actions), roomEvents (database),
+                        lambda.ts (API Gateway) and devServer.ts (local)
 
 packages/shared/src/    Code for both the web app and the API
 ├── timer.ts            Timer logic (pure functions)
 ├── format.ts           Milliseconds to "mm:ss"
-└── auth.ts, focusSessions.ts, stats.ts    Zod schemas and types for the API
+├── roomMessages.ts     What the app and the room server say over the WebSocket
+└── auth.ts, focusSessions.ts, stats.ts, rooms.ts    Zod schemas and types for the API
 ```
 
 `@pomodoro/shared` is used straight from its TypeScript source, with no build
@@ -272,4 +382,4 @@ step. Tests sit next to the code they test (`*.test.ts`).
 - [x] **Phase 2:** installable PWA: works offline, update prompt, "time is up" card
 - [x] **Phase 3:** Express API, PostgreSQL (Neon), optional accounts, offline sync, stats, timer that survives a reload
 - [x] **Phase 4:** Docker, AWS Lambda, secrets in Parameter Store, deploy from GitHub Actions with OIDC, rate limiting
-- [ ] **Phase 5:** duo mode: join with a 6-digit room code, no account needed; two pandas, one shared timer over API Gateway WebSocket
+- [x] **Phase 5:** duo mode: join with a 6-digit code or invite link, no account needed; one shared timer over API Gateway WebSocket; two pandas and presence
