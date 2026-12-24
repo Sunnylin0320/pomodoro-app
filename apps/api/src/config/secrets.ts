@@ -1,11 +1,11 @@
 // Secrets from AWS Systems Manager Parameter Store.
 //
-// In production the API is not given the database connection string. It is
-// given only the name of a Parameter Store parameter, and reads the value
-// itself when it starts. So the secret never appears in the Lambda settings,
+// In production the API is not given its secrets (the database connection
+// string, the Anthropic API key). It is given only the name of a Parameter
+// Store parameter for each, and reads the values itself when it starts. So the secret never appears in the Lambda settings,
 // and the deploy (a person, or GitHub Actions) never needs to see it.
 //
-// In local development nothing changes: DATABASE_URL comes from .env.
+// In local development nothing changes: the values come from .env.
 
 type EnvSource = Record<string, string | undefined>
 
@@ -13,20 +13,30 @@ type EnvSource = Record<string, string | undefined>
 export type ReadParameter = (name: string) => Promise<string>
 
 /**
- * Returns the environment with DATABASE_URL filled in from Parameter Store,
- * when DATABASE_URL_PARAMETER names a parameter. Otherwise returns it as it is.
+ * The secrets that may come from Parameter Store. For each one, X_PARAMETER
+ * names the parameter that holds X.
+ */
+export const SECRET_NAMES = ['DATABASE_URL', 'ANTHROPIC_API_KEY'] as const
+
+/**
+ * Returns the environment with each secret filled in from Parameter Store,
+ * when its X_PARAMETER names a parameter. Secrets without one stay as they are.
  */
 export async function resolveSecrets(
   source: EnvSource,
   readParameter: ReadParameter = readFromParameterStore,
 ): Promise<EnvSource> {
-  const name = source.DATABASE_URL_PARAMETER
-  if (!name) return source
-  // Both set is a mistake in the setup: refuse, rather than guess which one was meant.
-  if (source.DATABASE_URL) {
-    throw new Error('Set either DATABASE_URL or DATABASE_URL_PARAMETER, not both.')
+  const resolved = { ...source }
+  for (const secret of SECRET_NAMES) {
+    const name = source[`${secret}_PARAMETER`]
+    if (!name) continue
+    // Both set is a mistake in the setup: refuse, rather than guess which one was meant.
+    if (source[secret]) {
+      throw new Error(`Set either ${secret} or ${secret}_PARAMETER, not both.`)
+    }
+    resolved[secret] = await readParameter(name)
   }
-  return { ...source, DATABASE_URL: await readParameter(name) }
+  return resolved
 }
 
 /** Reads a SecureString parameter, with the permissions of the Lambda's role. */

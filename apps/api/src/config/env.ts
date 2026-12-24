@@ -13,6 +13,13 @@ const EnvSchema = z.object({
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/, error: 'must be a postgresql:// connection string' }),
   // Where the web app runs. Requests that change data must come from here (CSRF protection).
   APP_ORIGIN: z.url().default('http://localhost:5173'),
+  // For the AI weekly review. Optional: without it the API still runs, and
+  // only the review answers "try again later". So tests and CI need no key.
+  // An empty value (ANTHROPIC_API_KEY= in .env) counts as not set.
+  ANTHROPIC_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
 })
 
 export type Env = z.infer<typeof EnvSchema>

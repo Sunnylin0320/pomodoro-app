@@ -29,6 +29,7 @@
     "ws": "^8.23.2"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-ssm": "^3.1187.0",
     "@pomodoro/shared": "*",
     "cookie-parser": "^1.4.7",
