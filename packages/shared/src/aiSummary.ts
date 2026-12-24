@@ -36,11 +36,15 @@ export const WeeklySummary = z.object({
 })
 export type WeeklySummary = z.infer<typeof WeeklySummary>
 
+/** A review is written at most once per this many days; until then the same one is returned. */
+export const SUMMARY_REFRESH_DAYS = 7
+
 /** What GET /api/ai/weekly-summary returns. */
 export type WeeklySummaryResponse = {
   /** The first day of the 7 days reviewed, in the user's time zone, as YYYY-MM-DD. */
   weekStart: string
-  summary: WeeklySummary
-  /** When Claude wrote it, as an ISO 8601 string. Older than today means it came from the cache. */
-  createdAt: string
+  /** Null when there was no focus in those 7 days: nothing to review, and Claude is not asked. */
+  summary: WeeklySummary | null
+  /** When Claude wrote it, as an ISO 8601 string. Null with no summary. */
+  createdAt: string | null
 }
