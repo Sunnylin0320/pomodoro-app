@@ -5,8 +5,9 @@
 // Columns are named in camelCase here and snake_case in the database
 // (`casing: 'snake_case'` in drizzle.config.ts and client.ts).
 
+import type { WeeklySummary } from '@pomodoro/shared'
 import { sql } from 'drizzle-orm'
-import { boolean, check, index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 
 /** A timestamp with a time zone. Postgres stores it in UTC. */
 const timestamptz = () => timestamp({ withTimezone: true })
@@ -185,4 +186,31 @@ export const roomConnections = pgTable(
     connectedAt: timestamptz().notNull().defaultNow(),
   },
   (t) => [index('room_connections_room_idx').on(t.roomId)],
+)
+
+/**
+ * AI weekly reviews, kept so Claude is asked at most once per user per 7 days
+ * (each call costs money). A later request in those 7 days reads the row.
+ */
+export const aiSummaries = pgTable(
+  'ai_summaries',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    // Deleting a user deletes their reviews too.
+    userId: uuid()
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The first of the 7 days reviewed, in the user's time zone. */
+    weekStart: date({ mode: 'string' }).notNull(),
+    /** What Claude wrote, already checked against the WeeklySummary schema. */
+    content: jsonb().$type<WeeklySummary>().notNull(),
+    /** Which model wrote it, so reviews from an old model can be told apart. */
+    model: text().notNull(),
+    createdAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    // One review per user for the same 7 days, even if two requests race.
+    // Also the index for "this user's latest review".
+    uniqueIndex('ai_summaries_user_week_unique').on(t.userId, t.weekStart),
+  ],
 )
