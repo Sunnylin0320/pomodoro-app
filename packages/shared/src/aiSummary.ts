@@ -11,6 +11,7 @@
 // custom .meta() keys are refused by the API).
 
 import { z } from 'zod'
+import { isTimeZoneName } from './stats.ts'
 
 export const SUMMARY_HEADLINE_MAX_LENGTH = 120
 export const SUMMARY_HIGHLIGHTS_MAX_COUNT = 3
@@ -35,6 +36,13 @@ export const WeeklySummary = z.object({
     .describe('One concrete, kind suggestion for next week.'),
 })
 export type WeeklySummary = z.infer<typeof WeeklySummary>
+
+/** GET /api/ai/weekly-summary?tz=Europe/London: the days are counted in the user's time zone. */
+export const WeeklySummaryQuery = z.object({
+  /** The browser's own: Intl.DateTimeFormat().resolvedOptions().timeZone */
+  tz: z.string().max(64).refine(isTimeZoneName, { error: 'Must be a time zone name, such as Europe/London.' }),
+})
+export type WeeklySummaryQuery = z.infer<typeof WeeklySummaryQuery>
 
 /** A review is written at most once per this many days; until then the same one is returned. */
 export const SUMMARY_REFRESH_DAYS = 7

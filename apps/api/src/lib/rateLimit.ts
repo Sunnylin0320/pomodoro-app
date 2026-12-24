@@ -51,6 +51,20 @@ export const ROOM_CREATE_PER_IP: RateLimitRule = { name: 'room-create-ip', limit
 export const ROOM_CREATE_TOTAL: RateLimitRule = { name: 'room-create-all', limit: 300, windowMs: HOUR_MS }
 
 /**
+ * AI weekly review requests per user. Most are answered from the saved
+ * review, which is cheap; this only stops a script asking nonstop.
+ */
+export const AI_REVIEW_PER_USER: RateLimitRule = { name: 'ai-review-user', limit: 20, windowMs: HOUR_MS }
+
+/**
+ * Calls to Claude across the whole site, per day. Each user gets at most one
+ * a week, but accounts can be made (up to SIGNUP_TOTAL an hour), so this caps
+ * what many new accounts could spend. Counted only when Claude is really
+ * asked, not for saved reviews.
+ */
+export const AI_REVIEW_DAILY_TOTAL: RateLimitRule = { name: 'ai-review-claude-all', limit: 20, windowMs: 24 * HOUR_MS }
+
+/**
  * Counts one attempt for `subject` (an email, an IP address, or "all"), and
  * throws a 429 error if that is more than the rule allows.
  */
