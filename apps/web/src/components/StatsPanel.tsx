@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { formatDuration } from '../history/history'
 import { toChartBars } from '../stats/chart'
 import { useStats } from '../stats/useStats'
+import { WeeklyReviewCard } from './WeeklyReviewCard'
 
 type StatsPanelProps = {
   /** Changes each time a focus session is saved, so the chart catches up. */
@@ -84,6 +85,8 @@ export function StatsPanel({ refreshKey }: StatsPanelProps) {
           ))}
         </div>
       </div>
+
+      <WeeklyReviewCard />
     </section>
   )
 }
