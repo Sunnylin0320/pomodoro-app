@@ -22,10 +22,11 @@ export function AccountButton({ auth, dialog, onDialogChange }: AccountButtonPro
   if (state.status !== 'ready') return null
 
   return (
-    <div className="absolute top-4 right-4 flex items-center gap-1">
+    <div className="flex items-center gap-1">
       {state.user ? (
         <>
-          <span className="px-2 text-sm text-slate-600">{state.user.displayName}</span>
+          {/* On a phone there is only room for Log out, next to the app's name. */}
+          <span className="hidden px-2 text-sm text-slate-600 sm:inline">{state.user.displayName}</span>
           <button type="button" onClick={() => void auth.logOut()} className={`${LINK} text-slate-600 hover:bg-white/70`}>
             Log out
           </button>

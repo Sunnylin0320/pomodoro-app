@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AccountButton } from './components/AccountButton'
+import { AppHeader } from './components/AppHeader'
 import type { AccountMode } from './components/AccountDialog'
 import { FinishCard } from './components/FinishCard'
 import { ImportPrompt } from './components/ImportPrompt'
@@ -123,8 +124,9 @@ function App() {
     : { mode: timer.mode, status: timer.status, progress: timer.progress }
 
   return (
-    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 py-10">
-      <AccountButton auth={auth} dialog={accountDialog} onDialogChange={setAccountDialog} />
+    // pt-20 leaves room for the header, which sits above the page's centered column.
+    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 pt-20 pb-10">
+      <AppHeader account={<AccountButton auth={auth} dialog={accountDialog} onDialogChange={setAccountDialog} />} />
 
       <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
         <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} partner={partner} />
