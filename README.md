@@ -72,6 +72,17 @@ No account needed, for either person.
   account or their device, as when focusing alone. The room keeps no one's history
 - Drops are expected: the app reconnects by itself and catches up
 
+### Weekly review (AI)
+
+With an account, press **Weekly review** under your stats. Claude reads the
+totals of your last 7 days and writes a headline, two or three highlights, and
+one suggestion for next week.
+
+- One review per person every 7 days: pressing again shows the saved one
+- A week with no focus gets a friendly message and no call to Claude
+- Claude sees per-day totals and task names, never an email address or a name
+- The card says the text was written by Claude (AI)
+
 ## Tech stack
 
 | Tool | Why |
@@ -83,6 +94,7 @@ No account needed, for either person.
 | oxlint | A fast linter. It caught a real bug (see below) |
 | Express 5 + Drizzle ORM | The API, and type-safe SQL against PostgreSQL on Neon |
 | Zod | One set of validation rules: the API checks requests and the web app checks forms with the same schemas |
+| Anthropic SDK (Claude Opus 5.6) | Writes the weekly review, with structured outputs checked against a Zod schema |
 | PGlite | PostgreSQL compiled to WebAssembly, so API tests run against a real database with no server |
 | Docker + Lambda Web Adapter | One container image for the API; the adapter lets the plain Express server run on AWS Lambda |
 | AWS: Lambda, ECR, Parameter Store, Budgets | The API in London, scaling to zero; a few cents a month |
@@ -117,6 +129,7 @@ flowchart LR
     end
 
     DB[("Neon PostgreSQL")]
+    Claude["Claude API<br/>(Anthropic)"]
 
     App --> Static
     App -->|"REST, same origin"| Rewrite --> API
@@ -127,6 +140,8 @@ flowchart LR
     Room --> DB
     Params -.->|"database URL"| API
     Params -.->|"database URL"| Room
+    Params -.->|"Anthropic API key"| API
+    API -->|"weekly review"| Claude
 ```
 
 What happens when one person presses Start in a room:
@@ -214,8 +229,9 @@ standard `controllerchange` event instead.
 CLI uses `aws login`, which keeps short-lived credentials. GitHub Actions trades
 its OIDC token for a role that trusts only this repository's `main` branch and
 may only push the API image and update the API function. The database password
-lives in Parameter Store; Lambda gets only the parameter's name and reads the
-value itself at start-up, so it never appears in the Lambda settings or in CI.
+and the Anthropic API key live in Parameter Store; Lambda gets only each
+parameter's name and reads the value itself at start-up, so neither appears in
+the Lambda settings or in CI.
 
 **Rate limits that work on Lambda.** Lambda runs several copies of the API and
 restarts them at any time, so counters in memory would be split and reset. The
@@ -268,6 +284,31 @@ out loud, but there are only a million. So a room closes to new members once two
 are in or after 30 minutes, codes come from `crypto.randomInt`, and failed joins
 are rate limited per IP and for the whole site.
 
+**The AI review is treated as an unreliable dependency.** Claude writes the
+weekly review, but nothing else depends on it:
+
+- **Its output has a fixed shape.** Structured outputs limit Claude to JSON
+  that fits a Zod schema in `packages/shared`, and the SDK checks lengths the
+  API can't enforce. A refusal, a cut-off answer, or a reply that fails the
+  schema is thrown away, never shown.
+- **The numbers come from code.** SQL adds up the week in the user's time zone,
+  and the prompt gets totals already worked out. Claude only turns them into
+  words, so it has nothing to miscount.
+- **Task names are data, not instructions.** They are typed by users, so they
+  go inside `<focus_data>` as JSON, with `<` escaped so a name can't close the
+  tag, and the system prompt says to treat that block as data. Claude has no
+  tools, so the worst a crafted task name can do is an odd sentence.
+- **The cost has a ceiling.** One review per person every 7 days, saved in
+  `ai_summaries` (a unique index keeps one copy even if two requests race); no
+  call for an empty week; and a site-wide cap of 20 Claude calls a day, because
+  per-person limits alone could be dodged by signing up many accounts. The
+  Anthropic account is prepaid with auto-reload off, a hard stop AWS doesn't offer.
+- **Failures are sorted.** Timeouts, rate limits, overload, spend limits and
+  refusals become a 503 with `Retry-After` ("try again later"); the reason is
+  only logged. A wrong API key stays a 500, so a setup mistake isn't hidden.
+- **Tests never call the API.** The Claude client is passed into the app, so
+  every test uses a fake one, and CI needs no key and spends nothing.
+
 **No system notifications, on purpose.** I built system notifications, then
 removed them. The chime already covers "time is up", a permission prompt adds
 friction, and phones pause web apps in the background, so a reliable
@@ -297,7 +338,9 @@ npm run build       # type-check and build the web app to apps/web/dist/
 Run these from the repository root. They are passed on to the right workspace.
 
 The API needs a PostgreSQL database. Copy `apps/api/.env.example` to
-`apps/api/.env` and fill in your connection strings, then create the tables:
+`apps/api/.env` and fill in your connection strings, then create the tables. `ANTHROPIC_API_KEY`
+is optional: without it, everything works except the weekly review, which
+answers "try again later".
 
 ```bash
 npm run db:migrate -w @pomodoro/api    # apply the SQL migrations in apps/api/drizzle/
@@ -387,3 +430,4 @@ step. Tests sit next to the code they test (`*.test.ts`).
 - [x] **Phase 3:** Express API, PostgreSQL (Neon), optional accounts, offline sync, stats, timer that survives a reload
 - [x] **Phase 4:** Docker, AWS Lambda, secrets in Parameter Store, deploy from GitHub Actions with OIDC, rate limiting
 - [x] **Phase 5:** duo mode: join with a 6-digit code or invite link, no account needed; one shared timer over API Gateway WebSocket; two pandas and presence
+- [x] **AI weekly review:** Claude writes a short review of the last 7 days, with structured outputs, a 7-day cache, and spend limits

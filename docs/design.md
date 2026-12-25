@@ -166,6 +166,16 @@ them.
 | FR-30 | The real-time connection opens only while in a room and closes when the user leaves. |
 | FR-36 | Each member's finished sessions are recorded by their own app, the same way as solo: to their account if logged in, otherwise on their device. The room holds no one's history. |
 
+### AI weekly review (2026-12)
+
+| ID | Requirement |
+|---|---|
+| FR-37 | A logged-in user can ask for a short AI review of their last 7 days: a headline, one to three highlights, and one suggestion. |
+| FR-38 | Each user gets at most one new review every 7 days; asking again shows the saved one. |
+| FR-39 | A week with no focus gets a message instead of a review, and no AI call. |
+| FR-40 | The review says it was written by AI. Only aggregated totals and task names are sent to the AI, never an email address, a name, or an id. |
+| FR-41 | If the AI is unavailable, the user sees "try again later", and the rest of the app is unaffected. |
+
 ### Extras (phase 6)
 
 | ID | Requirement |
@@ -312,12 +322,14 @@ flowchart TB
     Vercel["Vercel<br/>frontend hosting"]
     AWS["AWS<br/>backend hosting, WebSocket, secrets"]
     Neon["Neon<br/>PostgreSQL"]
+    Anthropic["Anthropic<br/>Claude API"]
 
     Owners -->|"use"| System
     Visitors -->|"try"| System
     System -->|"served by"| Vercel
     System -->|"runs on"| AWS
     System -->|"stores data in"| Neon
+    System -->|"asks for the weekly review"| Anthropic
     GitHub -->|"builds and deploys"| System
 ```
 
@@ -547,6 +559,7 @@ both the REST API and the WebSocket server.
 ```mermaid
 erDiagram
     USER ||--o{ FOCUS_SESSION : records
+    USER ||--o{ AI_SUMMARY : gets
     ROOM ||--|{ ROOM_MEMBER : has
     ROOM ||--o{ ROOM_CONNECTION : "is open in"
     ROOM_MEMBER ||--o{ ROOM_CONNECTION : "has open"
@@ -573,6 +586,15 @@ erDiagram
         int planned_seconds
         int actual_seconds
         boolean completed
+        timestamp created_at
+    }
+
+    AI_SUMMARY {
+        uuid id PK
+        uuid user_id FK
+        date week_start "first of the 7 days"
+        jsonb content "headline, highlights, suggestion"
+        string model "which model wrote it"
         timestamp created_at
     }
 
@@ -659,6 +681,11 @@ Notes:
   unique `room (code)`, `room_connections (room_id)` for broadcasts.
 - **Times** are stored as `timestamptz` in UTC. The API sends timestamps as
   milliseconds since the Unix epoch, matching JavaScript's `Date.now()`.
+- **`AI_SUMMARY` is a cache of the weekly review** (2026-12). A unique index
+  on `(user_id, week_start)` keeps one copy even if two requests race, and the
+  insert uses `ON CONFLICT DO NOTHING`. A saved review younger than 7 days is
+  returned without asking Claude. `content` is checked by the Zod schema before
+  it is saved; `model` records which model wrote it, for when the model changes.
 - `FRIENDSHIP` and `SHARED_GOAL` are phase 6.
 
 ## 11. API
@@ -699,6 +726,7 @@ Notes:
 | GET | `/api/sessions` | List my focus sessions | 3 |
 | POST | `/api/sessions` | Save a focus session | 3 |
 | GET | `/api/stats?range=week&tz=Europe/London` | My focus time and completed sessions per day, in my time zone (`range` is `week` or `month`) | 3 |
+| GET | `/api/ai/weekly-summary?tz=Europe/London` | My AI review of the last 7 days, from the cache or written now. `summary` is `null` for a week with no focus. 503 when Claude is unavailable | 2026-12 |
 | POST | `/api/rooms` | Create a room, returns an invite code and a member token. No login needed. | 5 |
 | POST | `/api/rooms/{code}/join` | Join a room with a nickname, returns a member token. No login needed. | 5 |
 | GET | `/api/rooms/{code}` | Room details and members (members only) | 5 |
@@ -952,6 +980,8 @@ same countdown, whatever their device clocks say.
 | `POST /api/rooms/{code}/join` | Whole site | 300 per hour |
 | `POST /api/rooms` | IP address | 10 per hour |
 | `POST /api/rooms` | Whole site | 300 per hour |
+| `GET /api/ai/weekly-summary` | User | 20 per hour |
+| `GET /api/ai/weekly-summary` | Whole site, only requests that call Claude | 20 per day |
 
 A refused request gets `429 Too Many Requests` with a `Retry-After` header.
 
@@ -972,6 +1002,10 @@ A refused request gets `429 Too Many Requests` with a `Retry-After` header.
   logins to an account for 15 minutes by failing on purpose. A short pause,
   not a lock, keeps that harmless.
 - The limits are checked before the password is hashed, the slow part.
+- **The AI limit counts Claude calls, not requests.** Reading a saved review
+  costs nothing, so the site-wide count goes up only just before Claude is
+  called. It stops someone who signs up many accounts from running up the
+  Anthropic bill; two people need about two calls a week.
 
 ### WebSocket
 
@@ -995,9 +1029,13 @@ A refused request gets `429 Too Many Requests` with a `Retry-After` header.
 - Local development uses an `.env` file that is git-ignored. `.env.example`
   lists every variable without real values.
 - In production, secrets live in Parameter Store as encrypted `SecureString`
-  parameters. The Lambda function is given only a parameter's name
-  (`DATABASE_URL_PARAMETER`) and reads the value itself at start-up, with its
-  own role. So the secret never appears in the Lambda settings or in GitHub.
+  parameters. The Lambda function is given only each parameter's name
+  (`DATABASE_URL_PARAMETER`, `ANTHROPIC_API_KEY_PARAMETER`) and reads the
+  value itself at start-up, with its own role. So the secret never appears in
+  the Lambda settings or in GitHub. The role may read `/pomodoro/prod/*`, so a
+  new secret under that path needs no IAM change.
+- The Anthropic API key is optional. Without it the API starts as usual and
+  only the weekly review answers 503, so CI and local development need no key.
 - Each Lambda function has its own IAM role with only the permissions it needs.
   For example, only the room Lambda may send messages to WebSocket connections.
 - GitHub Actions signs in to AWS with OpenID Connect (OIDC). It gets a
@@ -1026,6 +1064,8 @@ A refused request gets `429 Too Many Requests` with a `Retry-After` header.
 | WebSocket drops, including API Gateway's 2 hour connection limit and 10 minute idle timeout | Brief "Reconnecting…" | Pings every 5 minutes. Automatic reconnect with backoff and a new ticket. Room state is read back from the database. |
 | A stale connection id stays in the database | Nothing | Sending to it fails with "gone", and the room Lambda deletes it |
 | Device clocks differ | Nothing | Clock offset correction with `serverNow` |
+| Claude is slow, overloaded, rate limited, out of credit, or refuses | "The review isn't available right now. Try again later." | 30-second timeout and one retry, then a 503 with `Retry-After`. Nothing is saved, so the next try asks again. A wrong API key is a 500 instead, so the mistake shows in the logs. |
+| Claude's reply doesn't fit the schema, or is cut off | The same "try again later" | The reply is thrown away and never shown or saved |
 | A free tier is used up | Vercel pauses the project; Neon suspends compute until next month | Budget alerts and the usage numbers in [Cost](#17-cost) |
 | A bad deploy | Errors after a release | Point Lambda back at the previous image in ECR, or roll back the Vercel deployment |
 | Data is deleted by mistake | — | Neon's restore window on the free plan (about 6 hours of history) |
@@ -1042,7 +1082,8 @@ friendly message instead of a blank page.
 | Health | `GET /api/health` returns 200 and checks the database connection. |
 | Metrics | Built-in CloudWatch metrics for Lambda (invocations, duration, errors, throttles) and API Gateway (connections, messages). |
 | Frontend errors | Error boundary in React. Sentry in phase 6. |
-| Costs | AWS Budgets alerts and AWS Cost Explorer. Usage pages on Vercel and Neon. |
+| AI review | Each 503 logs `AI weekly review unavailable: <reason>` (for example `timeout`, `rate_limited`, `spend_limit`, `refusal`), with the original error. The reason is never sent to the browser. |
+| Costs | AWS Budgets alerts and AWS Cost Explorer. Usage pages on Vercel and Neon. Usage and spend limits in the Claude Console. |
 
 ## 16. Environments and CI/CD
 
@@ -1105,7 +1146,8 @@ before deploying.
 | API Gateway WebSocket API | 1 million messages and 750,000 connection minutes per month for new customers' first 12 months, which this account may not get (see below). Otherwise about $1 per million messages and $0.25 per million connection minutes | About 3,000 messages and 7,200 connection minutes | Very low: about **$0.01 a month**, counted from the start |
 | Neon Free | 100 CU-hours of compute and 1 GB storage per project; scales to zero after 5 minutes | About 25 CU-hours; under 10 MB | Low |
 | Amazon ECR | 500 MB of private storage per month for new customers' first year, which this account may not get. Otherwise $0.10 per GB-month. Transfer to Lambda in the same Region is free | Up to three images of about 100 MB compressed (measured), sharing most layers | Very low: about **$0.01–0.03 a month**, counted from the start |
-| Parameter Store | Standard parameters: no charge, at the default throughput | 1 parameter (`/pomodoro/prod/DATABASE_URL`), read once per cold start | Very low |
+| Parameter Store | Standard parameters: no charge, at the default throughput | 2 parameters (`DATABASE_URL`, `ANTHROPIC_API_KEY` under `/pomodoro/prod/`), read once per cold start | Very low |
+| Claude API (Opus 5.6) | No free tier: $4 per million input tokens and $20 per million output tokens, billed from prepaid credits | Two people, one review each a week, about $0.01–0.02 each: about **$0.10 a month** | Low: capped by the prepaid balance |
 | CloudWatch | 5 GB of logs per month, always free | Well under 1 GB | Very low |
 | AWS Budgets | Budgets and alerts are free | 2 budgets | None |
 | GitHub Actions | Standard runners, including the arm64 Linux ones, are free and unlimited for public repositories | — | Very low |
@@ -1138,6 +1180,11 @@ say whether this account gets them, so the estimates assume it does not.
   how fast the API can run up a bill.
 - Rate limits on login and sign-up (see [Rate limiting](#rate-limiting)), since
   the function URL can be called directly.
+- **Anthropic has a hard stop, unlike AWS.** The account is prepaid ($5) with
+  auto-reload off, and has a monthly spend limit, so Claude can never cost more
+  than that. In the app: one review per person every 7 days, no call for an
+  empty week, a site-wide cap of 20 Claude calls a day, effort `low`, and
+  `max_tokens` 8,000 as a ceiling per call.
 
 ---
 
@@ -1200,6 +1247,13 @@ say whether this account gets them, so the estimates assume it does not.
 | Two clicks at once are applied one after the other (`SELECT … FOR UPDATE`) | Both start the same countdown instead of two different ones. |
 | Presence comes from open sockets, not a column | Nothing to keep in step. A socket found gone when sending also counts, because `$disconnect` can come late after a phone sleeps. |
 | Invite links use `?room=`, with no router (2026-12-10) | One screen with dialogs still needs no routing library (YAGNI). |
+| The weekly review uses Claude Opus 5.6 at effort `low` (2026-12) | Best writing quality, and server-side fallbacks if a request is refused. At two people a week the cost is cents either way. The model name is one constant, so moving to Haiku is a one-line change. |
+| A rolling 7 days, not a calendar week (2026-12) | Any day you press the button you get a full week, and it matches the stats chart's `week` range. A calendar week would give Monday a one-day review. |
+| Structured outputs plus a Zod schema shared with the web app | The API limits Claude to the schema's shape, and Zod checks the lengths the API can't. The same type describes the response on both sides. |
+| Totals are worked out in SQL; Claude only writes words | Models can miscount. Sending totals keeps the prompt small and leaves nothing to add up. |
+| Task names go to Claude as JSON inside `<focus_data>`, with `<` escaped | They are typed by users. Escaping stops a name from closing the tag, and the system prompt says the block is data. Claude has no tools, so the worst case is an odd sentence. |
+| No prompt caching for the review | The system prompt is shorter than the minimum cacheable length, and each user asks at most once a week, far longer than the cache lasts. |
+| The Claude client is passed into `createApp` | Tests use a fake client, so CI needs no key and never spends money. |
 | Room membership is kept in localStorage, not sessionStorage | On a phone, a closed tab loses sessionStorage, and a full room cannot be joined again. Trying it on one computer needs a private window. |
 
 ## 19. Open decisions and risks
@@ -1226,6 +1280,8 @@ and lazy settling instead of a scheduler.
 | `$disconnect` can arrive minutes late after a phone sleeps | The partner shows as online for a while | A socket found gone when sending is removed at once; acceptable for two people |
 | Cold starts make the first visit feel slow | Visitors may leave | Loading screen; the solo timer works without the API |
 | The client IP can be faked by calling the function URL directly | Limits by IP can be dodged | Logins are limited by email, and every limit by IP has a site-wide one beside it |
+| A crafted task name tries to steer Claude (prompt injection) | A strange review for that user only | Data and instructions kept apart, `<` escaped, a fixed output schema, and no tools |
+| An AI review states something wrong | A misleading note | Claude gets only correct totals; the card and the user guide say it was written by AI |
 | Free tier terms change | Unexpected limits or costs | Re-check official pages before each deploy phase; budget alerts |
 | Schedule slips | Phase 5 late | The guest trial is already cut; cut duo presence animations next |
 
@@ -1238,6 +1294,7 @@ and lazy settling instead of a scheduler.
 | 3 | Monorepo, Express API, PostgreSQL, accounts, stats, offline sync, timer restore | 2026-12-01 (done 2026-12-07) |
 | 4 | Docker, AWS Lambda, ECR, Parameter Store, deploy with OIDC, rate limiting (guest trial dropped) | 2026-12-03 (done 2026-12-09) |
 | 5 | Duo mode with API Gateway WebSocket, joined by a 6-digit room code; two pandas and presence | 2026-12-11 (done 2026-12-10) |
+| AI | Weekly review written by Claude: structured outputs, a 7-day cache, rate and spend limits; header, help dialog and user guide | Done 2026-12 |
 | 6 | Friends, shared goals, Playwright, Terraform, Sentry | Next |
 
 ## 21. References
@@ -1262,3 +1319,6 @@ and lazy settling instead of a scheduler.
 - [Vercel Hobby plan](https://vercel.com/docs/plans/hobby)
 - [Vercel fair use guidelines](https://vercel.com/docs/limits/fair-use-guidelines)
 - [Vercel rewrites](https://vercel.com/docs/rewrites)
+- [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+- [Claude API rate limits and spend limits](https://platform.claude.com/docs/en/api/rate-limits)
+- [Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
