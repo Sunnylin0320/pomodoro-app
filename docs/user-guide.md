@@ -77,7 +77,7 @@ and is sent to your account when you're back online.
 
 ## Your stats
 
-Log in to see your stats under the timer.
+Log in to see your stats: next to the timer on a computer, and under it on a phone.
 
 - **Today:** each finished session, with its task and length.
 - **Last 7 days:** focus time per day. Switch to **Month** for the last 30 days.

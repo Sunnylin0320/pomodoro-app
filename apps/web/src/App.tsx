@@ -7,6 +7,7 @@ import { ImportPrompt } from './components/ImportPrompt'
 import { RoomBar } from './components/RoomBar'
 import { RoomDialog } from './components/RoomDialog'
 import { StatsPanel } from './components/StatsPanel'
+import { StatsTeaser } from './components/StatsTeaser'
 import { TaskInput } from './components/TaskInput'
 import { TimerControls } from './components/TimerControls'
 import { TodayHistory } from './components/TodayHistory'
@@ -124,49 +125,52 @@ function App() {
     : { mode: timer.mode, status: timer.status, progress: timer.progress }
 
   return (
-    // pt-20 leaves room for the header, which sits above the page's centered column.
-    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 pt-20 pb-10">
+    // pt-20 leaves room for the header. On a phone everything is one column;
+    // from `lg` up, the timer sits on the left and the day's stats on the right.
+    <main className="relative flex min-h-dvh flex-col items-center justify-center gap-8 bg-emerald-50 px-6 pt-20 pb-10 lg:flex-row lg:items-start lg:gap-16 lg:pt-24">
       <AppHeader account={<AccountButton auth={auth} dialog={accountDialog} onDialogChange={setAccountDialog} />} />
 
-      <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
-        <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} partner={partner} />
-      </div>
+      <div className="flex w-full max-w-sm flex-col items-center gap-8">
+        <div className="w-full max-w-sm overflow-hidden rounded-3xl shadow-md">
+          <PandaScene mode={scene.mode} status={scene.status} progress={scene.progress} partner={partner} />
+        </div>
 
-      {/* The task name belongs to focus sessions, so breaks don't ask for one.
-          It can still be typed or changed while a focus session runs. */}
-      {timer.mode === 'focus' ? (
-        <TaskInput value={task} onChange={setTask} />
-      ) : (
-        // Same size as the input, so nothing below jumps when it swaps.
-        <p className="w-full max-w-sm rounded-full border border-transparent px-5 py-3 text-center text-slate-500">
-          Enjoy your break 🍔
-        </p>
-      )}
-
-      <TimerControls
-        mode={timer.mode}
-        status={timer.status}
-        remainingMs={timer.remainingMs}
-        onStart={handleStart}
-        onPause={timer.pause}
-        onReset={timer.reset}
-        onSkip={timer.skip}
-        disabled={inRoom && room.socketStatus !== 'open'}
-      />
-
-      {/* Rooms need the API, like accounts: hidden on a site without one. */}
-      {auth.state.status === 'ready' &&
-        (room.membership ? (
-          <RoomBar membership={room.membership} room={room.room} socketStatus={room.socketStatus} onLeave={room.leave} />
+        {/* The task name belongs to focus sessions, so breaks don't ask for one.
+            It can still be typed or changed while a focus session runs. */}
+        {timer.mode === 'focus' ? (
+          <TaskInput value={task} onChange={setTask} />
         ) : (
-          <button
-            type="button"
-            onClick={() => setRoomDialogOpen(true)}
-            className="rounded-full px-4 py-2 font-medium text-emerald-700 hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-          >
-            👥 Focus together
-          </button>
-        ))}
+          // Same size as the input, so nothing below jumps when it swaps.
+          <p className="w-full max-w-sm rounded-full border border-transparent px-5 py-3 text-center text-slate-500">
+            Enjoy your break 🍔
+          </p>
+        )}
+
+        <TimerControls
+          mode={timer.mode}
+          status={timer.status}
+          remainingMs={timer.remainingMs}
+          onStart={handleStart}
+          onPause={timer.pause}
+          onReset={timer.reset}
+          onSkip={timer.skip}
+          disabled={inRoom && room.socketStatus !== 'open'}
+        />
+
+        {/* Rooms need the API, like accounts: hidden on a site without one. */}
+        {auth.state.status === 'ready' &&
+          (room.membership ? (
+            <RoomBar membership={room.membership} room={room.room} socketStatus={room.socketStatus} onLeave={room.leave} />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setRoomDialogOpen(true)}
+              className="rounded-full px-4 py-2 font-medium text-emerald-700 hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+            >
+              👥 Focus together
+            </button>
+          ))}
+      </div>
 
       {roomDialogOpen && (
         <RoomDialog
@@ -178,19 +182,23 @@ function App() {
         />
       )}
 
-      {deviceSessionCount > 0 && !importDismissed && (
-        <ImportPrompt count={deviceSessionCount} onImport={importDeviceSessions} onDismiss={() => setImportDismissed(true)} />
-      )}
+      {/* sticky: on a wide screen the stats stay in view while the page scrolls. */}
+      <div className="flex w-full max-w-sm flex-col items-center gap-8 lg:sticky lg:top-24">
+        {deviceSessionCount > 0 && !importDismissed && (
+          <ImportPrompt count={deviceSessionCount} onImport={importDeviceSessions} onDismiss={() => setImportDismissed(true)} />
+        )}
 
-      <TodayHistory
-        sessions={getTodaySessions(sessions, timer.now)}
-        pendingIds={pendingIds}
-        // Only when logging in is possible and nobody is: the sessions then live on this device only.
-        onLogIn={auth.state.status === 'ready' && !auth.state.user ? () => setAccountDialog('login') : undefined}
-      />
+        <TodayHistory
+          sessions={getTodaySessions(sessions, timer.now)}
+          pendingIds={pendingIds}
+          // Only when logging in is possible and nobody is: the sessions then live on this device only.
+          onLogIn={auth.state.status === 'ready' && !auth.state.user ? () => setAccountDialog('login') : undefined}
+        />
 
-      {/* key: a different user gets a fresh panel, with none of the previous user's numbers. */}
-      {owner && <StatsPanel key={owner} refreshKey={savedCount} />}
+        {/* key: a different user gets a fresh panel, with none of the previous user's numbers. */}
+        {owner && <StatsPanel key={owner} refreshKey={savedCount} />}
+        {auth.state.status === 'ready' && !auth.state.user && <StatsTeaser onLogIn={() => setAccountDialog('login')} />}
+      </div>
 
       {import.meta.env.DEV && <ScenePreview value={preview} onChange={setPreview} />}
 
