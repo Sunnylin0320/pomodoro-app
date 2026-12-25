@@ -7,6 +7,8 @@ focus together, one phase at a time.
 
 **Live demo: [pomodoro-app-bay-nine.vercel.app](https://pomodoro-app-bay-nine.vercel.app/)**
 
+📖 **[User guide](docs/user-guide.md)**: how to use the timer, stats, the AI weekly review and Focus together.
+
 <p align="center">
   <img src="docs/screenshots/app.png" alt="The app: a panda waving next to a cheeseburger above a 25:00 timer and today's focus history" width="320">
 </p>
@@ -24,6 +26,8 @@ The whole timer is one scene, driven by how much time is left.
 3. **Break, second half:** the panda falls asleep, hugging the empty wrapper.
 
 ## Features
+
+New to the app? Start with the [user guide](docs/user-guide.md).
 
 - 25 minute focus and 5 minute break, with start, pause, reset, and skip
 - When time is up, the next mode waits for you, so a break never runs out unseen.
